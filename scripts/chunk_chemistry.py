@@ -95,7 +95,67 @@ def clean(text):
     return re.sub(r"[ \t ]+", " ", re.sub(r"\s*\n\s*", " ", text or "")).strip()
 
 
+def cell_text(cell):
+    """Cell text with its paragraphs kept apart.
+
+    The extractor's cell "text" glues paragraphs together with no separator
+    ("0","2","3" -> "023", "Mass","number" -> "Massnumber"). Join them
+    instead: no space after a trailing "/", a space for wrapped words or a
+    following "(...)", otherwise "; ".
+    """
+    paras = [clean(p.get("text", "")) for p in cell.get("paragraphs") or []]
+    paras = [p for p in paras if p]
+    if not paras:
+        return clean(cell.get("text", ""))
+    out = paras[0]
+    for nxt in paras[1:]:
+        if out.endswith(("/", "-")):
+            sep = ""
+        elif nxt.startswith("(") or (out[-1].isalpha() and nxt[0].islower()):
+            sep = " "
+        else:
+            sep = "; "
+        out += sep + nxt
+    return out
+
+
+def render_table(record):
+    """Markdown-style rows aligned to the Word grid.
+
+    Horizontally merged cells (gridSpan) are padded with empty cells and
+    gridBefore/gridAfter positions are filled, so columns line up with the
+    header; a vertically merged continuation cell repeats the value above;
+    rows with no text at all are dropped.
+    """
+    rows, above = [], {}
+    for row in record.get("rows") or []:
+        cells = [""] * row.get("grid_before", 0)
+        for c in row.get("cells", []):
+            start = c.get("grid_start", len(cells))
+            if c.get("vertical_merge") == "continue":
+                text = above.get(start, "")
+            else:
+                text = cell_text(c)
+                above[start] = text
+            cells += [text] + [""] * (max(c.get("grid_span", 1), 1) - 1)
+        cells += [""] * row.get("grid_after", 0)
+        if any(cells):
+            rows.append("| " + " | ".join(cells) + " |")
+    return "\n".join(rows)
+
+
 def render(record):
+    if record.get("block_type") == "table":
+        return render_table(record)
+    return clean(record.get("text"))
+
+
+def render_legacy(record):
+    """The pre-fix table rendering (cell texts glued, no grid alignment).
+
+    Used only for sizing and kind decisions, so that chunk boundaries, ids
+    and kinds stay exactly as they were while the chunk text uses render().
+    """
     if record.get("block_type") == "table":
         rows = []
         for row in record.get("rows") or []:
@@ -112,6 +172,7 @@ class Chunker:
         self.meta = next(r for r in self.records if r.get("record_type") == "document_metadata")
         self.edges = load_jsonl(RELATIONS_FILE)
         self.text = {}
+        self.size_text = {}  # render_legacy(): drives boundaries so chunk ids stay stable
         self.skipped = {"duplicate_in_run": [], "inside_copied_run": [], "blank": [],
                         "mostly_copied_group": []}
         self.skipped_groups = []
@@ -136,7 +197,7 @@ class Chunker:
                 for k in range(last + 1, i):
                     m = self.records[k]
                     if m.get("hierarchy_role") == "content" and not m.get("is_duplicate") \
-                            and len(clean(render(m))) < SHORT_LINE:
+                            and len(clean(render_legacy(m))) < SHORT_LINE:
                         inside.add(m["block_id"])
             last = i
         return inside
@@ -179,6 +240,7 @@ class Chunker:
                     self.skipped["blank"].append(r["block_id"])
                     continue
                 self.text[r["block_id"]] = text
+                self.size_text[r["block_id"]] = render_legacy(r)
                 kept.append(r)
             if kept:
                 groups.append(kept)
@@ -192,7 +254,7 @@ class Chunker:
         reworded copy (e.g. Form 3 Carbon repeating Form 2); skipping only
         the exact matches would leave fragments, so the whole group goes.
         """
-        nonblank = [r for r in blocks if render(r).strip(" |\n")]
+        nonblank = [r for r in blocks if render_legacy(r).strip(" |\n")]
         if not nonblank:
             return False
         copies = [r for r in nonblank if r.get("is_duplicate") and
@@ -281,10 +343,10 @@ class Chunker:
         return units
 
     def stem_extra(self, stem):
-        return f"(continued) {self.text[stem]}\n" if stem else ""
+        return f"(continued) {self.size_text[stem]}\n" if stem else ""
 
     def unit_tokens(self, group, unit, extra=""):
-        return tokens(extra + "\n".join(self.text[group[k]["block_id"]] for k in unit))
+        return tokens(extra + "\n".join(self.size_text[group[k]["block_id"]] for k in unit))
 
     def split_unit(self, group, unit, path_tokens):
         """Split an oversize unit at question/marker/answer boundaries."""
@@ -335,6 +397,10 @@ class Chunker:
             lines.insert(0, f"(continued) {self.text[stem]}")
         text = "\n".join(lines)
         embed = info["heading_path"] + "\n" + text
+        size_lines = [self.size_text[b["block_id"]] for b in blocks]
+        if stem:
+            size_lines.insert(0, f"(continued) {self.size_text[stem]}")
+        size_text = "\n".join(size_lines)
         ids = [b["block_id"] for b in blocks]
         id_set = set(ids)
         types = Counter(b.get("content_type") for b in blocks)
@@ -345,7 +411,7 @@ class Chunker:
                        and e["source_block_id"] in id_set and e["target_block_id"] in id_set)
         exp_links = sum(1 for e in self.edges if e["relation"] in EXPERIMENT_RELATIONS
                         and e["source_block_id"] in id_set)
-        table_tokens = sum(tokens(self.text[b["block_id"]]) for b in blocks
+        table_tokens = sum(tokens(self.size_text[b["block_id"]]) for b in blocks
                            if b.get("block_type") == "table")
         worked = types["calculation"] + types["example"]
         if section_role in SECTION_KINDS:
@@ -354,7 +420,7 @@ class Chunker:
             kind = "question_answer"
         elif exp_links:
             kind = "experiment"
-        elif table_tokens >= tokens(text) / 2:
+        elif table_tokens >= tokens(size_text) / 2:
             kind = "table"
         elif worked >= len(blocks) / 2:
             kind = "worked_example"
