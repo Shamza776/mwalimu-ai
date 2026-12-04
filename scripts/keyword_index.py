@@ -7,7 +7,9 @@ chunk id order and the metadata used for filters.
 Tokenizer: split on anything that is not a letter, digit or a trailing
 charge sign, so chemical formulas stay whole ("H2SO4", "CO2", "Na+",
 "SO42-"), then lowercase. Very common English and Kiswahili words are
-dropped; no stemming.
+dropped; no stemming. Adjacent-word pairs ("hydrogen_gas") are indexed as
+extra terms so phrases count: "test for hydrogen gas" then prefers a note
+about hydrogen gas over one about hydrogen chloride gas.
 
 Usage:
     python scripts/keyword_index.py            # build the index
@@ -27,6 +29,7 @@ INDEX_FILE = BASE / "storage" / "keyword" / "chemistry_bm25.json"
 
 K1 = 1.5
 B = 0.75
+BIGRAMS = True
 
 TOKEN_RE = re.compile(r"[A-Za-z0-9]+(?:[+-](?![A-Za-z0-9]))?")
 STOPWORDS = set("""
@@ -53,6 +56,14 @@ def tokenize(text):
     return tokens
 
 
+def terms(text):
+    """Index/query terms: tokens plus (if BIGRAMS) adjacent token pairs."""
+    toks = tokenize(text)
+    if BIGRAMS:
+        toks += [f"{a}_{b}" for a, b in zip(toks, toks[1:])]
+    return toks
+
+
 def load_jsonl(path):
     with path.open("r", encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
@@ -60,10 +71,10 @@ def load_jsonl(path):
 
 def build():
     chunks = load_jsonl(CHUNKS_FILE)
-    docs = [Counter(tokenize(c["embed_text"])) for c in chunks]
+    docs = [Counter(terms(c["embed_text"])) for c in chunks]
     df = Counter(term for d in docs for term in d)
     index = {
-        "k1": K1, "b": B,
+        "k1": K1, "b": B, "bigrams": BIGRAMS,
         "chunk_ids": [c["chunk_id"] for c in chunks],
         "meta": [{"form_level": c.get("form_level"), "topic_id": c.get("topic_id"),
                   "chunk_kind": c.get("chunk_kind")} for c in chunks],
@@ -92,6 +103,7 @@ class BM25:
         n = len(self.ids)
         self.idf = {t: math.log(1 + (n - f + 0.5) / (f + 0.5)) for t, f in index["df"].items()}
         self.k1, self.b = index["k1"], index["b"]
+        self.bigrams = index.get("bigrams", False)
 
     def allowed(self, i, form=None, topic_id=None, kinds=None):
         m = self.meta[i]
@@ -100,14 +112,15 @@ class BM25:
                 and (not kinds or m["chunk_kind"] in kinds))
 
     def search(self, query, form=None, topic_id=None, kinds=None, k=10):
-        terms = [t for t in tokenize(query) if t in self.idf]
+        query_terms = [t for t in (terms(query) if self.bigrams else tokenize(query))
+                       if t in self.idf]
         scores = []
         for i, tf in enumerate(self.tf):
             if not self.allowed(i, form, topic_id, kinds):
                 continue
             norm = self.k1 * (1 - self.b + self.b * self.doc_len[i] / self.avgdl)
             s = sum(self.idf[t] * tf[t] * (self.k1 + 1) / (tf[t] + norm)
-                    for t in terms if t in tf)
+                    for t in query_terms if t in tf)
             if s > 0:
                 scores.append((s, i))
         scores.sort(reverse=True)
