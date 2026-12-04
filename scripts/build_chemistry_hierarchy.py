@@ -192,6 +192,261 @@ ROLE_OVERRIDES = {
     # Kinetics and equilibrium: topic-level entries for now.
     "block_015177": "topic",
     "block_015638": "topic",
+
+    # ---- Batch: remaining Chemistry headings (approved recommended set:
+    # HIGH+MEDIUM proposals with manual Thermochemistry, Equilibria and
+    # Zinc/Lead fixes; LOW items and question/answer parts dropped). ----
+    "block_000002": "topic",       # Introduction to chemistry
+    "block_000016": "subtopic",    # (b) Separation of mixture
+    "block_000022": "subtopic",    # (c) Metals and non-metals
+    "block_000025": "subtopic",    # (d) Conductors and non-conductors
+    "block_000028": "subtopic",    # (e) Drugs
+    "block_000121": "subtopic",    # (b)Apparatus for measuring mass
+    "block_000126": "subtopic",    # (c)Apparatus for measuring temperature
+    "block_000132": "subtopic",    # (d)Apparatus for measuring time
+    "block_000135": "subtopic",    # (e) Apparatus for scooping
+    "block_000141": "subtopic",    # (f) Apparatus for putting liquids/solid for heating
+    "block_000161": "subtopic",    # (g) Apparatus for holding unstable apparatus
+    "block_000180": "subtopic",    # (h) Apparatus for holding/directing liquid solutions/funnels
+    "block_000197": "subtopic",    # (h) Apparatus for heating/Burners
+    "block_000234": "subtopic",    # (a)Solutions/solid-liquid dissolved mixture
+    "block_000306": "subtopic",    # (d)Solid-solid mixtures/Alloys
+    "block_000312": "subtopic",    # (a) Decantation
+    "block_000321": "subtopic",    # (b)Filtration
+    "block_000333": "subtopic",    # (c)Evaporation
+    "block_000365": "subtopic",    # (d) Distillation
+    "block_000397": "subtopic",    # e)Fractional distillation
+    "block_000431": "subtopic",    # (f)Separation of immiscibles (separating funnel)
+    "block_000449": "subtopic",    # (g)Sublimation/deposition
+    "block_000479": "subtopic",    # (h)Chromatography
+    "block_000507": "subtopic",    # (i) Solvent extraction
+    "block_000515": "subtopic",    # (j) Crystallization
+    "block_000601": "section",     # (i) glass/cotton wool
+    "block_000603": "section",     # (ii) Passing air through the glass tube repeatedly
+    "block_000605": "section",     # (iii) Passing air through the glass tube slowly
+    "block_000615": "subsection",  # (i) Active part of air
+    "block_000618": "subsection",  # (ii) Inactive part of air
+    "block_000688": "section",     # a) Occurrence.
+    "block_000692": "section",     # b) School laboratory preparation.
+    "block_000730": "subsection",  # (i) Into the flask containing sodium peroxide
+    "block_000732": "subsection",  # (ii) Phenolphththalein
+    "block_000754": "section",     # (c)Uses of Oxygen
+    "block_000764": "section",     # (d) Chemical properties of Oxygen /combustion.
+    "block_000773": "subsection",  # (i)Reaction of metals with Oxygen/air
+    "block_001125": "subsection",  # (a)Reaction of sodium/ potassium with cold water
+    "block_001146": "subsection",  # (b)Reaction of Lithium/ Calcium with cold water
+    "block_001164": "subsection",  # (c) Reaction of Magnesium/Zinc/ Iron with Steam
+    "block_001286": "section",     # (a)Physical properties (Hydrogen)
+    "block_001290": "section",     # (b)Chemical properties (Hydrogen)
+    "block_001517": "section",     # (a)Physical properties of acids
+    "block_001524": "section",     # (b)Chemical properties of acids
+    "block_001718": "subtopic",    # (a)Extraction of reactive metals from their ores
+    "block_001720": "subtopic",    # (b)Purifying copper after extraction
+    "block_001724": "subtopic",    # (c)Electroplating
+    "block_002175": "subsection",  # (c)Insoluble in water/soluble in organic solvents
+    "block_002177": "subsection",  # d) Poor conductors of heat and electricity
+    "block_002259": "subsection",  # a) High melting/boiling point. (diamond)
+    "block_002262": "subsection",  # b) High density.
+    "block_002267": "subsection",  # c) Poor conductor of electricity.
+    "block_002269": "subsection",  # d) Insoluble in water.
+    "block_002326": "subsection",  # c)Soluble in water (ionic)
+    "block_002353": "subsection",  # b) Good electrical and thermal conductor
+    "block_002366": "subsection",  # c) Insoluble in water (metallic)
+    "block_002380": "subsection",  # d) Shiny metallic-lustre
+    "block_002385": "subsection",  # e) Ductile and malleable
+    "block_002392": "subsection",  # g) Form alloys
+    "block_002536": "section",     # c) Periodicity of the Chlorides of elements
+    "block_003560": "subtopic",    # (a)Occurrence (Carbon, F2)
+    "block_003565": "subtopic",    # (b)Allotropes of Carbon (F2)
+    "block_003574": "section",     # I. Burning
+    "block_003587": "section",     # II. Reducing agent
+    "block_003614": "section",     # (a)Occurrence
+    "block_003618": "section",     # (b)School Laboratory preparation
+    "block_003620": "section",     # (c)Properties of carbon(IV)oxide gas(Questions)
+    "block_003680": "subsection",  # (i) Marble chips with dilute sulphuric (VI) acid.
+    "block_003687": "subsection",  # (ii) Lead (II) carbonate with dilute HCl
+    "block_003704": "subsection",  # (ii) Carbon (II) Oxide (CO)
+    "block_003705": "subsection",  # (a)Occurrence
+    "block_003707": "subsection",  # (b)School Laboratory preparation
+    "block_003709": "subsection",  # (c)Properties of Carbon (II) Oxide(Questions)
+    "block_003873": "subsection",  # (b)Using Barium(II)nitrate(V)/ Barium(II)chloride
+    "block_004246": "subtopic",    # (ii)Reaction of an insoluble base with an acid
+    "block_004271": "subtopic",    # (iv) neutralization/reaction of soluble base/alkali
+    "block_004279": "subtopic",    # (iv) Direct synthesis/combination.
+    "block_004531": "section",     # (a)Occurrence (Carbon, F3)
+    "block_004536": "section",     # (b)Allotropes of Carbon (F3)
+    "block_004545": "subsection",  # I. Burning
+    "block_004558": "subsection",  # II. Reducing agent
+    "block_004585": "section",     # (a)Occurrence
+    "block_004589": "section",     # (b)School Laboratory preparation
+    "block_004591": "section",     # (c)Properties of carbon(IV)oxide gas(Questions)
+    "block_004651": "subsection",  # (i) Marble chips with dilute sulphuric (VI) acid.
+    "block_004658": "subsection",  # (ii) Lead (II) carbonate with dilute HCl
+    "block_004675": "subsection",  # (ii) Carbon (II) Oxide (CO)
+    "block_004676": "subsection",  # (a)Occurrence
+    "block_004678": "subsection",  # (b)School Laboratory preparation
+    "block_004680": "subsection",  # (c)Properties of Carbon (II) Oxide(Questions)
+    "block_004844": "subsection",  # (b)Using Barium(II)nitrate(V)/ Barium(II)chloride
+    "block_005176": "section",     # c) Properties of chlorine. (Questions)
+    "block_005596": "section",     # (k) Manufacture of Hydrochloric acid.
+    "block_005597": "subsection",  # (i) Raw Materials
+    "block_005607": "subsection",  # (ii)Chemical processes.
+    "block_005621": "subsection",  # (iii)Uses of Hydrochloric Acid
+    "block_005628": "subsection",  # (ii)Environmental effects of manufacturing HCl
+    "block_005679": "subsection",  # (i)Using aqueous Lead (II) nitrate(V)
+    "block_005982": "subsection",  # a) Occurrence (N2O)
+    "block_005984": "subsection",  # b)Preparation
+    "block_005986": "subsection",  # c) Properties of nitrogen (I) oxide (Questions)
+    "block_006023": "subsection",  # a) Occurrence (NO)
+    "block_006025": "subsection",  # b)Preparation
+    "block_006027": "subsection",  # c) Properties of nitrogen (II) oxide (Questions)
+    "block_006066": "subsection",  # a) Occurrence (NO2)
+    "block_006070": "subsection",  # b)Preparation
+    "block_006072": "subsection",  # c) Properties of nitrogen (IV)oxide (Questions)
+    "block_006148": "subsection",  # b)Method 2
+    "block_006256": "subsection",  # (i)Raw materials (Haber)
+    "block_006264": "subsection",  # (ii)Chemical process
+    "block_006277": "subsection",  # a)Introduction. (Nitric acid)
+    "block_006279": "subsection",  # b) School laboratory preparation
+    "block_006281": "subsection",  # (c)Properties of Concentrated Nitric (V)acid
+    "block_006334": "subsection",  # (d)Properties of Dilute Nitric (V)acid
+    "block_006383": "subsection",  # (e)Industrial manufacture of Nitric (V) acid
+    "block_006677": "subsection",  # (a) Occurrence (SO2)
+    "block_006679": "subsection",  # (b) School laboratory preparation
+    "block_006683": "subsection",  # (c)Properties of Sulphur(IV)oxide(Questions)
+    "block_006878": "subsection",  # (a) Occurrence (SO3)
+    "block_006880": "subsection",  # (b) Preparation
+    "block_006902": "subsection",  # (c) Uses of sulphur(VI)oxide
+    "block_006905": "subsection",  # (a) Occurrence (H2SO4)
+    "block_006911": "subsection",  # (b)The Contact process
+    "block_007111": "subsection",  # (d) Properties of dilute sulphuric(VI)acid.
+    "block_007212": "subsection",  # (a) Occurrence (H2S)
+    "block_007215": "subsection",  # (b) Preparation
+    "block_007217": "subsection",  # (c) Properties of Hydrogen sulphide(Questions)
+    "block_007424": "subsection",  # (a)Using Lead(II)nitrate(V)
+    "block_007443": "subsection",  # (b)Using Barium(II)nitrate(V)/ Barium(II)chloride
+    "block_007586": "subsection",  # (a)Nomenclature/Naming (alkanes)
+    "block_007611": "subsection",  # (b)Isomers of alkanes
+    "block_007707": "subsection",  # (c)Occurrence and extraction
+    "block_007715": "subsection",  # (d)School laboratory preparation of alkanes
+    "block_007739": "subsection",  # (d)Properties of alkanes
+    "block_007843": "subsection",  # (a)Nomenclature/Naming (alkenes)
+    "block_007863": "subsection",  # (b)Isomers of alkenes
+    "block_007937": "subsection",  # (c)Occurrence and extraction
+    "block_008509": "subsection",  # (a)Nomenclature/Naming (alkynes)
+    "block_008529": "subsection",  # (b)Isomers of alkynes
+    "block_008548": "subsection",  # (c)Preparation of Alkynes.
+    "block_008552": "subsection",  # (d)Properties of alkynes
+    "block_008785": "subsection",  # (c)Effects on litmus paper
+    "block_008794": "subsection",  # (d)Solubility in water.
+    "block_008805": "subsection",  # e)Melting/boiling point.
+    "block_008814": "subsection",  # f)Density
+    "block_008819": "subsection",  # g)Burning
+    "block_008839": "subsection",  # (h)Formation of alkoxides
+    "block_008877": "subsection",  # (i)Formation of Esters/Esterification
+    "block_008921": "subsection",  # (j)Oxidation
+    "block_008947": "subsection",  # (k)Hydrolysis /Hydration and Dehydration
+    "block_008976": "subsection",  # (l)Similarities of alkanols with Hydrocarbons
+    "block_009119": "subsection",  # I.Physical properties of alkanoic acids
+    "block_011602": "section",     # (b) Lead (II)oxide and Lead(II) hydroxide
+    "block_011631": "section",     # (c)Aluminium(III)oxide and hydroxide
+    "block_011718": "subsection",  # (ii)Reaction of an insoluble base with an acid
+    "block_011731": "subsection",  # (iii)reaction of carbonate/hydrogen carbonate
+    "block_011743": "subsection",  # (iv)neutralization/reaction of soluble base
+    "block_011751": "subsection",  # (iv)direct synthesis/combination.
+    "block_013065": "section",     # a)Introduction to metals (sibling of 1.SODIUM etc.)
+    "block_013087": "subsection",  # II. Chemical processes
+    "block_013122": "subsection",  # III.Uses of sodium hydroxide
+    "block_013141": "subsection",  # II. Chemical processes.
+    "block_013168": "subsection",  # IV. Uses of sodium.
+    "block_013176": "subsection",  # V. Environmental effects of Downs cell.
+    "block_013183": "subsection",  # VI. Test for presence of Na.
+    "block_013278": "subsection",  # a)Natural occurrence (Al)
+    "block_013284": "subsection",  # b)Extraction of aluminium from Bauxite
+    "block_013309": "subsection",  # d)Uses of aluminium
+    "block_013315": "subsection",  # e) Environmental effects (Al)
+    "block_013318": "subsection",  # f) Test for presence of Al3+
+    "block_013344": "subsection",  # a)Natural occurrence (Fe)
+    "block_013350": "subsection",  # a)Raw materials:
+    "block_013356": "subsection",  # b)Chemical processes:
+    "block_013384": "subsection",  # (c)Uses of Iron
+    "block_013390": "subsection",  # e) Environmental effects (Fe)
+    "block_013395": "subsection",  # f) Test for the presence of Iron
+    "block_013404": "subsection",  # a)Natural occurrence (Cu)
+    "block_013409": "subsection",  # b)Extraction of copper from copper pyrites.
+    "block_013429": "subsection",  # (c)Flow chart summary of extraction of copper
+    "block_013431": "subsection",  # d) Uses of copper
+    "block_013440": "subsection",  # e) Environmental effects (Cu)
+    "block_013444": "subsection",  # f) Test for the presence of copper in an ore
+    "block_013453": "subsection",  # g)Sample questions
+    "block_013455": "section",     # 5.ZINC and LEAD (real source heading, not bold)
+    "block_013456": "subsection",  # a)Natural occurrence (Zn/Pb)
+    "block_013461": "subsection",  # b)Extraction of Zinc/Lead from Calamine, Zinc blende, Galena
+    "block_013494": "subsection",  # e) Uses of Lead
+    "block_013499": "subsection",  # f) Uses of Zinc
+    "block_013504": "subsection",  # g) Environmental effects of extracting Zinc and Lead
+    "block_013510": "subsection",  # h) Test for presence of Zinc/ Lead.
+    "block_013524": "subsection",  # a) Summary methods of extracting metal
+    "block_013530": "subsection",  # d) Physical properties of metal.
+    "block_013998": "subsection",  # (i)Zn/Cu cell
+    "block_014008": "subsection",  # (ii)Mg/Cu cell
+    "block_014018": "subsection",  # (iii)Fe/Cu cell
+    "block_014028": "subsection",  # (iv)Ag/Cu cell
+    "block_014276": "subsection",  # (i)Electrolysis of acidified water
+    "block_014300": "subsection",  # (ii)Electrolysis of Magnesium sulphate(VI) solution
+    "block_014763": "section",     # (i)alpha particle decay
+    "block_014783": "section",     # (ii)Beta particle decay
+    "block_014811": "section",     # (iii)Gamma particle decay
+    "block_014886": "section",     # a)Nuclear fission
+    "block_014897": "section",     # b) Nuclear fusion
+    "block_014995": "section",     # b) Agriculture:
+    "block_014997": "section",     # c) Food preservation:
+    "block_014999": "section",     # d) Chemistry:
+    "block_015003": "section",     # e) Dating rocks/fossils:
+    "block_015193": "subtopic",    # (a)The collision theory
+    "block_015205": "subtopic",    # (b)The Activation Energy(Ea) theory
+    "block_015376": "subtopic",    # b)Influence of pressure on rate of reaction
+    "block_015390": "subtopic",    # c)Influence of temperature on rate of reaction
+    "block_015499": "subtopic",    # d)Influence of surface area on rate of reaction
+    "block_015581": "subtopic",    # e) Influence of catalyst on rate of reaction
+    "block_015593": "section",     # (a)The contact process
+    "block_015597": "section",     # (b)Ostwalds process
+    "block_015600": "section",     # (c)Haber process
+    "block_015603": "section",     # (d)Hydrogenation/Hardening of oil to fat
+    "block_015606": "section",     # (e)Decomposition of hydrogen peroxide
+    "block_015610": "section",     # (f)Reaction of metals with dilute sulphuric(VI)acid
+    "block_015614": "section",     # (g) Substitution reactions
+    "block_015617": "section",     # (h)Photosynthesis
+    "block_015620": "section",     # (i)Photography
+    "block_015650": "subtopic",    # (a)Reversible physical changes (not bold)
+    "block_015655": "section",     # (i) colour change on heating and cooling
+    "block_015662": "section",     # (ii)Sublimation
+    "block_015671": "section",     # (iii)Melting/ freezing and boiling/condensation
+    "block_015678": "subtopic",    # (b)Reversible chemical changes
+    "block_015706": "subtopic",    # (c)Dynamic equilibria
+    "block_015725": "section",     # (a)Influence of concentration on dynamic equilibrium
+    "block_015802": "section",     # (b)Influence of Pressure on dynamic equilibrium
+    "block_015806": "subsection",  # (i)NO2/N2O4 mixture
+    "block_015814": "subsection",  # (ii)Iodine vapour-Hydrogen/Hydrogen Iodide mixture
+    "block_015821": "subsection",  # (iii)Haber process.
+    "block_015832": "subsection",  # (iv)Contact process.
+    "block_015840": "subsection",  # (v)Ostwalds process.
+    "block_015856": "section",     # (c)Influence of Temperature on dynamic equilibrium
+    "block_015862": "subsection",  # (i)NO2/N2O4 mixture
+    "block_015871": "section",     # (c)Influence of Catalyst on dynamic equilibrium
+    "block_015952": "topic",       # THERMOCHEMISTRY (ends revision section 015913)
+    "block_015953": "subtopic",    # 1.Introduction to Energy changes
+    "block_015965": "subtopic",    # 2.Exothermic and endothermic processes/reactions
+    "block_016026": "subtopic",    # 3.Energy changes in physical processes
+    "block_016084": "subtopic",    # 4.Energy changes in chemical processes
+    "block_016093": "section",     # (a)Standard enthalpy/heat of reaction
+    "block_016146": "section",     # (b)Standard enthalpy/heat of combustion
+    "block_016215": "section",     # (c)Standard enthalpy/heat of displacement
+    "block_016335": "section",     # (c)Standard enthalpy/heat of neutralization
+    "block_016444": "section",     # (d)Standard enthalpy/heat of solution
+    "block_016532": "section",     # (e)Standard enthalpy/heat of formation
+    "block_016627": "subsection",  # a)Practical example 1
+    "block_016677": "subsection",  # b)Practical example II
 }
 
 
