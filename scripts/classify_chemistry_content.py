@@ -24,7 +24,8 @@ How labels are chosen, in order:
 4. Inheritance from the current marker state (low confidence).
 5. Fallbacks: labelled short line -> list_item, prose ->
    explanatory_notes, else other.
-The marker state resets on every heading, parent change and blank line.
+The marker state resets on every heading, parent change and blank line,
+and expires STATE_SPAN blocks after its marker.
 """
 
 import json
@@ -44,6 +45,9 @@ LABELS = [
     "structural_formula", "revision_question", "answer",
     "visual_reference", "list_item", "other",
 ]
+
+# A marker's context state lasts at most this many following blocks.
+STATE_SPAN = 12
 
 NON_TEACHING = {"practical_section", "marking_scheme", "revision_section"}
 
@@ -214,6 +218,7 @@ def main():
 
     output = []
     state = None
+    state_age = 0
     prev_parent = None
     for record in records:
         out = dict(record)
@@ -238,7 +243,10 @@ def main():
 
         section = record.get("section_block_id")
         section_role = by_id[section].get("hierarchy_role") if section else None
+        if state_age >= STATE_SPAN:
+            state = None
         label, cue, conf, inherited, state = classify(record, text, state, section_role)
+        state_age = 0 if cue == "marker line" else state_age + 1
 
         out.update(content_type=label, content_type_source="rule",
                    content_type_cue=cue, content_type_confidence=conf)
