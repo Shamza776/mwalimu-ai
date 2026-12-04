@@ -293,6 +293,7 @@ def main():
     current_topic = None
     current_subtopic = None
     current_section = None
+    current_subsection = None
 
     counts = Counter()
     review_items = []
@@ -309,6 +310,7 @@ def main():
             record["unresolved_heading_role"] = None
             for field in ("parent_block_id", "topic_block_id",
                           "subtopic_block_id", "section_block_id",
+                          "subsection_block_id",
                           "hierarchy_confidence", "hierarchy_reason",
                           "logical_heading_id"):
                 record[field] = None
@@ -369,6 +371,12 @@ def main():
 
         parent_block_id = None
 
+        # Any heading at section level or above closes the open subsection.
+        if role in {"form_heading", "topic", "subtopic", "section",
+                    "revision_section", "practical_section",
+                    "marking_scheme"}:
+            current_subsection = None
+
         if role == "topic":
             parent_block_id = current_form
             current_topic = block_id
@@ -387,6 +395,15 @@ def main():
                 or current_form
             )
             current_section = block_id
+
+        elif role == "subsection":
+            parent_block_id = (
+                current_section
+                or current_subtopic
+                or current_topic
+                or current_form
+            )
+            current_subsection = block_id
 
         elif role == "revision_section":
             parent_block_id = current_topic or current_form
@@ -418,6 +435,11 @@ def main():
             subtopic_id = current_subtopic
             section_id = block_id
 
+        elif role == "subsection":
+            topic_id = current_topic
+            subtopic_id = current_subtopic
+            section_id = current_section
+
         elif role in {"revision_section", "practical_section",
                       "marking_scheme"}:
             topic_id = current_topic
@@ -437,11 +459,16 @@ def main():
             # innermost open heading. Form headings keep parent None.
             if role is None:
                 parent_block_id = (
-                    current_section
+                    current_subsection
+                    or current_section
                     or current_subtopic
                     or current_topic
                     or current_form
                 )
+
+        # Structural headings above subsection level reset it above, so
+        # this is the heading itself, the open subsection, or None.
+        subsection_id = current_subsection
 
         # Add hierarchy metadata without deleting original fields.
         record["hierarchy_role"] = role or "content"
@@ -450,10 +477,11 @@ def main():
         record["topic_block_id"] = topic_id
         record["subtopic_block_id"] = subtopic_id
         record["section_block_id"] = section_id
+        record["subsection_block_id"] = subsection_id
         record["hierarchy_confidence"] = confidence
         record["hierarchy_reason"] = reason
 
-        if role in {"topic", "subtopic", "section",
+        if role in {"topic", "subtopic", "section", "subsection",
                     "form_heading", "revision_section",
                     "practical_section", "marking_scheme"}:
             record["logical_heading_id"] = f"heading_{block_id}"
