@@ -38,3 +38,7 @@ openai==3.63.0
 google-genai==2.33.0
 langsmith==0.14.17
 tenacity==9.1.4
+# Prototype web stack (fastapi and streamlit: install pending)
+uvicorn==0.54.0
+httpx==0.29.0
+requests==2.34.2
