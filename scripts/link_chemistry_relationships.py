@@ -22,6 +22,16 @@ Relations
           marker and the lines after it (until the next numbered part)
           answer the question part with the same number path just before
           it in the same section.
+  question_has_inline_answer  (confidence "low", cue "position")
+      The booklet usually writes the answer straight after the question
+      with no "Answer" label. For a numbered question part (or a
+      revision_question block with a question cue) that has no strict
+      answer, the answer-like lines that follow it are linked, one edge per
+      line (order = block order), stopping at the next question, numbered
+      part, heading, marker line or section change, and after at most
+      INLINE_MAX lines. Kept separate from question_has_answer.
+  Both answer relations skip stray lines: bare numbers ("1000", "3") and
+  mark allocations ("(1mk)").
   question_references_table / question_references_diagram
       A question that says "table/diagram/figure/graph/flow chart/set-up
       below|above" -> the nearest table in that direction within the same
@@ -50,6 +60,10 @@ REF_WINDOW = 15
 # pictures), so diagram links are only made to a very near block and are
 # always low confidence.
 DIAGRAM_WINDOW = 4
+INLINE_MAX = 8
+STRAY_RE = re.compile(r"^\s*([-+=>\s]*[\d.,/x×√\s]+|\(?\s*\d\s*(mks?|marks?)\s*\)?\.?|"
+                      r"\(?\s*(mks?|marks?)\s*\)?)\s*$", re.I)
+ANSWER_RELATIONS = {"question_has_answer", "question_has_inline_answer"}
 TEXT_MATCH = 0.6
 
 NUM_RE = re.compile(r"^\s*\(?(\d{1,2})\s*[.)]\s*(?!\d)")
@@ -99,6 +113,16 @@ def overlap(a, b):
     if len(wa) < 3 or len(wb) < 3:
         return 0.0
     return len(wa & wb) / max(len(wa), len(wb))
+
+
+def is_stray(text):
+    return not text.strip() or bool(STRAY_RE.match(text))
+
+
+def question_cue(text):
+    """Question wording in the text itself (ignores the content label)."""
+    body = strip_labels(text)
+    return bool(text.rstrip().endswith("?") or QUESTION_RE.match(body) or MARKS_RE.search(text))
 
 
 def is_question(record, text):
@@ -162,6 +186,8 @@ def main():
 
     def add(src, dst, relation, confidence, cue):
         key = (src, dst, relation)
+        if relation in ANSWER_RELATIONS and is_stray(text_of(by_id[dst])):
+            return
         if src != dst and key not in seen:
             seen.add(key)
             edges.append({"source_block_id": src, "target_block_id": dst,
@@ -268,6 +294,33 @@ def main():
                         f"marking scheme {'/'.join(x for x in path_of[q][1:] if x)}, "
                         f"text match {score:.2f}")
 
+    # ---- question_has_inline_answer (low confidence, by position) -------
+    strict = {e["source_block_id"] for e in edges if e["relation"] == "question_has_answer"}
+    record_pos = {r.get("block_id"): i for i, r in enumerate(records)}
+    for r in content:
+        bid, t = r["block_id"], text_of(r)
+        if bid in strict or by_id.get(r.get("section_block_id"), {}).get("hierarchy_role") \
+                == "marking_scheme":
+            continue
+        if not ((labelled[bid] and is_question(r, t))
+                or (r.get("content_type") == "revision_question" and question_cue(t))):
+            continue
+        taken = 0
+        for nxt in records[record_pos[bid] + 1:]:
+            nt = text_of(nxt)
+            if (nxt.get("hierarchy_role") != "content"
+                    or nxt.get("parent_block_id") != r.get("parent_block_id")
+                    or labelled[nxt["block_id"]] or question_cue(nt)
+                    or nxt.get("content_type_cue") == "marker line"
+                    or ANSWER_MARKER_RE.match(nt)):
+                break
+            if is_stray(nt):
+                continue
+            add(bid, nxt["block_id"], "question_has_inline_answer", "low", "position")
+            taken += 1
+            if taken >= INLINE_MAX:
+                break
+
     # ---- question_references_table / _diagram ---------------------------
     def is_diagram(r):
         v = r.get("visual_elements") or {}
@@ -342,6 +395,13 @@ def main():
             problems["cross form"] += 1
         if e["source_block_id"] == e["target_block_id"]:
             problems["self link"] += 1
+        if e["relation"] in ANSWER_RELATIONS and d:
+            dt = text_of(d)
+            if d.get("hierarchy_role") != "content":
+                problems["answer target is a heading"] += 1
+            elif labelled[d["block_id"]] and is_question(d, dt) or question_cue(dt) \
+                    and e["relation"] == "question_has_inline_answer":
+                problems["answer target is a question"] += 1
     if problems:
         raise SystemExit(f"Validation failed: {dict(problems)}")
 
@@ -353,7 +413,8 @@ def main():
     counts = Counter(e["relation"] for e in edges)
     conf = Counter((e["relation"], e["confidence"]) for e in edges)
     rq = [r["block_id"] for r in content if r.get("content_type") == "revision_question"]
-    answered = {e["source_block_id"] for e in edges if e["relation"] == "question_has_answer"}
+    strict_answered = {e["source_block_id"] for e in edges if e["relation"] == "question_has_answer"}
+    answered = {e["source_block_id"] for e in edges if e["relation"] in ANSWER_RELATIONS}
     # a revision question counts as answered if it or its parent question has an answer
     parent_q = {e["target_block_id"]: e["source_block_id"] for e in edges
                 if e["relation"] == "question_has_subquestion"}
@@ -361,6 +422,8 @@ def main():
     asked = [r["block_id"] for r in content
              if labelled[r["block_id"]] and is_question(r, text_of(r))]
     asked_answered = sum(1 for q in asked if q in answered)
+    asked_strict = sum(1 for q in asked if q in strict_answered)
+    rq_strict = sum(1 for q in rq if q in strict_answered or parent_q.get(q) in strict_answered)
 
     def short(bid):
         return re.sub(r"\s+", " ", text_of(by_id[bid]))[:70]
@@ -370,17 +433,26 @@ def main():
     for rel, n in sorted(counts.items()):
         lines.append(f"  {rel:30}{n:6}   high {conf[(rel, 'high')]}, low {conf[(rel, 'low')]}")
     lines += ["",
-              f"revision_question blocks with an answer edge (self or parent): "
-              f"{rq_answered}/{len(rq)} ({rq_answered / max(1, len(rq)):.1%})",
+              f"revision_question blocks with any answer edge (self or parent): "
+              f"{rq_answered}/{len(rq)} ({rq_answered / max(1, len(rq)):.1%}); "
+              f"strict only {rq_strict}",
               f"diagram references whose drawing sits in the question block itself "
               f"(no edge needed): {embedded}",
-              f"labelled question parts with an answer edge: "
-              f"{asked_answered}/{len(asked)} ({asked_answered / max(1, len(asked)):.1%})", ""]
+              f"labelled question parts with any answer edge: "
+              f"{asked_answered}/{len(asked)} ({asked_answered / max(1, len(asked)):.1%}); "
+              f"strict only {asked_strict}", ""]
     for rel in sorted(counts):
         lines.append(f"--- {rel} (sample)")
         sample = [e for e in edges if e["relation"] == rel]
-        step = max(1, len(sample) // 10)
-        for e in sample[::step][:10]:
+        if rel == "question_has_inline_answer":
+            import random
+            random.seed(42)
+            picked = set(random.sample(sorted({e["source_block_id"] for e in sample}), 10))
+            sample = [e for e in sample if e["source_block_id"] in picked]
+            step = 1
+        else:
+            step = max(1, len(sample) // 10)
+        for e in sample[::step][:10 if rel != "question_has_inline_answer" else 60]:
             lines.append(f"  {e['source_block_id'][6:]} -> {e['target_block_id'][6:]} "
                          f"[{e['confidence']}] {e['cue']}")
             lines.append(f"      Q: {short(e['source_block_id'])}")
