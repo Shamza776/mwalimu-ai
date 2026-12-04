@@ -9,9 +9,15 @@ LLM providers (keys from .env, never printed):
 Whichever key exists is used first; the other is the fallback. One LLM call
 per question; HTTP 429 (rate limit) is retried with exponential backoff.
 
+"Not in notes" shortcut: if the best dense (BGE-M3 cosine) match is below
+MIN_DENSE_SCORE, a fixed English + Kiswahili reply is returned and the LLM
+is not called. The threshold was calibrated on the 80 retrieval-eval queries
+(lowest in-domain top-1 score 0.423) and 18 off-topic queries; override with
+env MWALIMU_MIN_SCORE, or switch the check off with --no-shortcut.
+
 Usage:
     python scripts/rag_tutor.py "question" --form 3 [--kinds teaching,question_answer]
-                                [-k 5] [--show-context]
+                                [-k 5] [--show-context] [--dry-run] [--no-shortcut]
 
 Needs: langchain-core, langchain-openai and/or langchain-google-genai.
 """
@@ -36,7 +42,7 @@ from langchain_core.documents import Document
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.retrievers import BaseRetriever
-from langchain_core.runnables import RunnableLambda, RunnablePassthrough
+from langchain_core.runnables import RunnableBranch, RunnableLambda, RunnablePassthrough
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from search_chemistry import search  # noqa: E402
@@ -46,6 +52,14 @@ OPENROUTER_API = "https://openrouter.ai/api/v1"
 TEMPERATURE = 0.2
 MAX_TRIES = 5          # attempts per provider on HTTP 429
 BACKOFF_START = 10     # seconds; doubles each retry
+MIN_DENSE_SCORE = float(os.getenv("MWALIMU_MIN_SCORE") or 0.42)
+
+NOT_IN_NOTES = (
+    "Sorry, I could not find this in my KCSE Chemistry notes, so I won't guess. "
+    "Please ask me a Form 1-4 Chemistry question.\n\n"
+    "Samahani, sijapata jibu la swali hili kwenye notes zangu za Kemia ya KCSE, "
+    "kwa hivyo sitabahatisha. Tafadhali niulize swali la Kemia (Kidato cha 1-4)."
+)
 
 
 # --- Retriever ---------------------------------------------------------------
@@ -54,6 +68,7 @@ class ChemistryRetriever(BaseRetriever):
     """Wraps search_chemistry.search. Set `form` whenever the student's form is known."""
 
     form: Optional[int] = None
+    topic_id: Optional[str] = None
     kinds: Optional[List[str]] = None
     k: int = 5
     mode: Optional[str] = None  # None -> search_chemistry.DEFAULT_MODE (hybrid)
@@ -61,7 +76,8 @@ class ChemistryRetriever(BaseRetriever):
     def _get_relevant_documents(
         self, query: str, *, run_manager: CallbackManagerForRetrieverRun
     ) -> List[Document]:
-        hits = search(query, form=self.form, kinds=self.kinds, k=self.k, mode=self.mode)
+        hits = search(query, form=self.form, topic_id=self.topic_id, kinds=self.kinds,
+                      k=self.k, mode=self.mode)
         return [
             Document(
                 page_content=h["text"],
@@ -71,7 +87,9 @@ class ChemistryRetriever(BaseRetriever):
                     "form": h["form_level"],
                     "kind": h["kind"],
                     "has_low_confidence_answer": h["has_low_confidence_answer"],
+                    "topic_id": h["topic_id"],
                     "score": h["score"],
+                    "dense_top_score": h["dense_top_score"],
                 },
             )
             for h in hits
@@ -204,8 +222,25 @@ def resilient_llm(llms, used):
 
 # --- Chain -------------------------------------------------------------------
 
-def build_chain(retriever, llms, used):
-    """LCEL: {question, form} -> docs -> context -> prompt -> llm -> answer (+ docs)."""
+def top_score(docs):
+    scores = [d.metadata.get("dense_top_score") for d in docs]
+    scores = [x for x in scores if x is not None]
+    return max(scores) if scores else None
+
+
+def is_weak(docs, min_score=MIN_DENSE_SCORE):
+    """True when nothing relevant was retrieved (no docs, or best cosine too low)."""
+    if not docs:
+        return True
+    best = top_score(docs)
+    return best is not None and best < min_score
+
+
+def build_chain(retriever, llms, used, shortcut=True):
+    """LCEL: {question, form} -> docs -> context -> prompt -> llm -> answer (+ docs).
+
+    With shortcut=True, weak retrieval returns NOT_IN_NOTES without an LLM call.
+    """
     answer = (
         {"context": itemgetter("docs") | RunnableLambda(format_docs),
          "question": itemgetter("question"),
@@ -214,21 +249,36 @@ def build_chain(retriever, llms, used):
         | resilient_llm(llms, used)
         | StrOutputParser()
     )
+    if shortcut:
+        answer = RunnableBranch(
+            (lambda x: is_weak(x["docs"]), RunnableLambda(lambda _: NOT_IN_NOTES)),
+            answer)
     return (RunnablePassthrough.assign(docs=itemgetter("question") | retriever)
             .assign(answer=answer))
 
 
-def ask(question, form=None, kinds=None, k=5, llms=None):
-    """Returns {"answer", "sources", "model", "docs", "seconds"}."""
+def ask(question, form=None, kinds=None, k=5, llms=None, topic_id=None,
+        shortcut=True, dry_run=False):
+    """Returns {"answer", "sources", "model", "docs", "seconds", "refused", "top_score"}.
+
+    llms: from get_llms() (pass it in to reuse across questions).
+    dry_run: retrieve only; answer is None and no LLM is called.
+    """
     load_dotenv(BASE / ".env")
     used = {}
-    retriever = ChemistryRetriever(form=form, kinds=kinds, k=k)
-    chain = build_chain(retriever, llms or get_llms(), used)
+    retriever = ChemistryRetriever(form=form, topic_id=topic_id, kinds=kinds, k=k)
     t = time.perf_counter()
-    out = chain.invoke({"question": question, "form": form or "1-4"})
+    if dry_run:
+        out = {"docs": retriever.invoke(question), "answer": None}
+    else:
+        chain = build_chain(retriever, llms or get_llms(), used, shortcut)
+        out = chain.invoke({"question": question, "form": form or "1-4"})
     sources = list(dict.fromkeys(d.metadata["heading_path"] for d in out["docs"]))
-    return {"answer": out["answer"], "sources": sources, "model": used.get("model"),
-            "docs": out["docs"], "seconds": time.perf_counter() - t}
+    refused = shortcut and is_weak(out["docs"])
+    return {"answer": out["answer"], "sources": sources,
+            "model": used.get("model") or ("none (not in notes)" if refused else None),
+            "docs": out["docs"], "seconds": time.perf_counter() - t,
+            "refused": refused, "top_score": top_score(out["docs"])}
 
 
 def main():
@@ -238,13 +288,23 @@ def main():
     parser.add_argument("--kinds", help="comma list, e.g. teaching,question_answer")
     parser.add_argument("-k", type=int, default=5)
     parser.add_argument("--show-context", action="store_true")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="retrieve and show the not-in-notes decision; no LLM call")
+    parser.add_argument("--no-shortcut", action="store_true",
+                        help="always call the LLM, even when retrieval is weak")
     args = parser.parse_args()
 
     kinds = [x.strip() for x in args.kinds.split(",")] if args.kinds else None
-    result = ask(args.question, args.form, kinds, args.k)
+    result = ask(args.question, args.form, kinds, args.k, shortcut=not args.no_shortcut,
+                 dry_run=args.dry_run, llms=[] if args.dry_run else None)
     if args.show_context:
         print("=== CONTEXT ===\n" + format_docs(result["docs"]) + "\n")
-    print(result["answer"])
+    print(f"Top dense score: {result['top_score']}  (threshold {MIN_DENSE_SCORE})"
+          f"  -> {'NOT IN NOTES (no LLM call)' if result['refused'] else 'answer'}")
+    if args.dry_run:
+        print("(dry run: LLM not called)")
+    else:
+        print(result["answer"])
     print("\nSources:")
     for d in result["docs"]:
         m = d.metadata

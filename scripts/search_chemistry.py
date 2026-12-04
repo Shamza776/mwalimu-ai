@@ -14,7 +14,8 @@ Modes: "dense" (BGE-M3 + Chroma), "bm25" (keyword index, keyword_index.py),
 
 Each hit: chunk_id, score (dense: cosine similarity; bm25: BM25 score;
 hybrid: RRF score), heading_path, kind, form_level,
-has_low_confidence_answer, snippet (and full text under "text").
+has_low_confidence_answer, topic_id, dense_top_score (best dense cosine for
+the query; None in bm25 mode), snippet (and full text under "text").
 The model and the collection are loaded once per process. Runs offline
 (HF_HUB_OFFLINE=1) because BGE-M3 is already in the local cache.
 """
@@ -122,12 +123,15 @@ def search(query, form=None, topic_id=None, kinds=None, k=5, query_embedding=Non
     """
     mode = mode or DEFAULT_MODE
     weights = weights or DEFAULT_WEIGHTS
+    dense_top = None  # best cosine similarity, used by rag_tutor's "not in notes" check
     if mode == "dense":
         ranked = dense_ranked(query, form, topic_id, kinds, k, query_embedding)
+        dense_top = ranked[0][1] if ranked else None
     elif mode == "bm25":
         ranked = bm25_ranked(query, form, topic_id, kinds, k)
     elif mode == "hybrid":
         dense = dense_ranked(query, form, topic_id, kinds, CANDIDATES, query_embedding)
+        dense_top = dense[0][1] if dense else None
         keyword = bm25_ranked(query, form, topic_id, kinds, CANDIDATES)
         ranked = rrf([dense, keyword], weights) if keyword else dense
     else:
@@ -151,6 +155,8 @@ def search(query, form=None, topic_id=None, kinds=None, k=5, query_embedding=Non
             "kind": meta.get("chunk_kind"),
             "form_level": meta.get("form_level"),
             "has_low_confidence_answer": bool(meta.get("has_low_confidence_answer")),
+            "topic_id": meta.get("topic_id"),
+            "dense_top_score": None if dense_top is None else round(dense_top, 4),
             "snippet": " ".join(doc.split())[:SNIPPET],
             "text": doc,
         })
