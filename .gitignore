@@ -1,0 +1,19 @@
+# Environment
+.venv/
+.env
+
+# Python
+__pycache__/
+*.pyc
+
+# Data
+data/raw/
+data/processed/
+data/assets/
+
+# Vector database
+storage/chroma/
+
+# Other
+.ipynb_checkpoints/
+.DS_Store
