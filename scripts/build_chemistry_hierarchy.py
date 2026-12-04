@@ -48,6 +48,13 @@ ROLE_OVERRIDES = {
     "block_002130": "subtopic",    # B. CHEMICAL STRUCTURE
     "block_002401": "subtopic",    # C. PERIODICITY OF BONDING AND STRUCTURE
     "block_004192": "topic",       # INTRODUCTION TO SALTS
+
+    # Chemical Structure (002130) sections. Source repeats "b)".
+    "block_002134": "section",     # (i)Simple molecular structure
+    "block_002219": "section",     # (ii) Giant structure
+    "block_002225": "section",     # a) giant covalent/atomic structure
+    "block_002306": "section",     # b) giant ionic structure
+    "block_002329": "section",     # b) giant metallic structure
     "block_001735": "subtopic",
     "block_001744": "section",
     "block_001991": "section",
@@ -101,6 +108,44 @@ ROLE_OVERRIDES = {
     "block_011175": "section",     # (d)Sample titration practice 4 (Multiple titration)
     "block_011274": "section",     # Practice example 5.(Determining equation for a reaction)
     "block_011287": "section",     # Theoretical Practice examples
+
+    # Nitrogen: A. Nitrogen sections (source repeats "c)").
+    "block_005936": "section",     # a) Occurrence
+    "block_005939": "section",     # b) Isolation of nitrogen from the air
+    "block_005950": "section",     # c) Nitrogen from fractional distillation of air
+    "block_005959": "section",     # c) School laboratory preparation of Nitrogen
+    "block_005961": "section",     # d.Properties of Nitrogen gas(Questions)
+    # B. Oxides of Nitrogen (source repeats "ii)").
+    "block_005981": "section",     # i) Nitrogen (I) oxide(N2O)
+    "block_006022": "section",     # ii) Nitrogen (II) oxide (NO)
+    "block_006065": "section",     # ii) Nitrogen (IV) oxide (NO2)
+    # C. Ammonia (no "c)" heading in source).
+    "block_006138": "section",     # a) Occurrence
+    "block_006141": "section",     # b)Preparation
+    "block_006254": "section",     # d).Manufacture of Ammonia /Haber process
+    "block_006276": "section",     # e) Nitric(V)acid (HNO3)
+
+    # Sulphur: A. Sulphur sections.
+    "block_006540": "section",     # A. Occurrence.
+    "block_006545": "section",     # B. Extraction of Sulphur from Fraschs process
+    "block_006556": "section",     # C. Allotropes of Sulphur.
+    "block_006567": "section",     # D. Heating Sulphur.
+    "block_006578": "section",     # E. Physical and Chemical properties of Sulphur
+    "block_006635": "section",     # 6. Revision Practice (kept inside A. Sulphur)
+    # B. Compounds of Sulphur.
+    "block_006676": "section",     # (i) Sulphur(IV)oxide(SO2)
+    "block_006877": "section",     # (ii) Sulphur(VI)oxide(SO3)
+    "block_006904": "section",     # (iii) Sulphuric(VI)acid(H2SO4)
+    "block_007211": "section",     # (iv) Hydrogen sulphide(H2S)
+    "block_007371": "section",     # (v)Sulphate (VI) and Sulphate(IV) salts
+
+    # Organic: hydrocarbon families, alkanol intro, polymer types.
+    "block_007585": "section",     # (i) Alkanes
+    "block_007842": "section",     # (ii) Alkenes
+    "block_008508": "section",     # (iii) Alkynes
+    "block_008692": "section",     # (A) INTRODUCTION. (Alkanols)
+    "block_009535": "section",     # (a)addition polymerization
+    "block_009769": "section",     # (b)Condensation polymerization
 
     # Alkanols: sections beneath inferred parent block_008691.
     "block_008702": "section",
