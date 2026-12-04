@@ -45,7 +45,10 @@ async def lifespan(app: FastAPI):
     STATE.clear()
 
 
-app = FastAPI(title="Mwalimu AI - KCSE Chemistry tutor", version="0.1.0", lifespan=lifespan)
+# Native OpenTelemetry off: we do not export telemetry, and with the installed
+# opentelemetry-api its request logger call fails (TypeError -> HTTP 500).
+app = FastAPI(title="Mwalimu AI - KCSE Chemistry tutor", version="0.1.0", lifespan=lifespan,
+              telemetry={"tracing": False, "metrics": False, "logs": False})
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
