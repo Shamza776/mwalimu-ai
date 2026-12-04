@@ -25,6 +25,12 @@ from pathlib import Path
 from typing import List, Optional
 
 from dotenv import load_dotenv
+
+# No LangSmith tracing: student questions and notes must not leave the machine
+# except in the one LLM request.
+for _var in ("LANGCHAIN_TRACING_V2", "LANGSMITH_TRACING", "LANGCHAIN_TRACING"):
+    os.environ[_var] = "false"
+
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
 from langchain_core.documents import Document
 from langchain_core.output_parsers import StrOutputParser
