@@ -82,6 +82,26 @@ ROLE_OVERRIDES = {
     "block_007579": "subtopic",    # A. HYDROCARBONS (HCs)
     "block_009979": "topic",       # THE MOLE
 
+    # The Mole: source-lettered subtopics (source repeats "(c)" for
+    # Volumetric analysis; label preserved, not renumbered).
+    "block_009980": "subtopic",    # (a)Gas laws
+    "block_010180": "subtopic",    # (b)Introduction to the mole, molar masses and RAMs
+    "block_010307": "subtopic",    # (c)Empirical and molecular formula
+    "block_010509": "subtopic",    # (d)Molar gas volume
+    "block_010566": "subtopic",    # (e)Gravimetric analysis (not bold in source)
+    "block_010605": "subtopic",    # (f)Gay Lussac's law
+    "block_010652": "subtopic",    # (g) Ionic equations
+    "block_010663": "section",     # (a)Precipitation of an insoluble salt
+    "block_010692": "section",     # (b)Neutralization
+    "block_010723": "subtopic",    # (h)Molar solutions
+    "block_010896": "subtopic",    # (c)Volumetric analysis/Titration
+    "block_011029": "section",     # (a)Sample Titration Practice 1 (Simple Titration)
+    "block_011052": "section",     # (b)Sample Titration Practice 2 (Redox Titration)
+    "block_011108": "section",     # (c)Sample Titration Practice 3 (Back titration)
+    "block_011175": "section",     # (d)Sample titration practice 4 (Multiple titration)
+    "block_011274": "section",     # Practice example 5.(Determining equation for a reaction)
+    "block_011287": "section",     # Theoretical Practice examples
+
     # Alkanols: sections beneath inferred parent block_008691.
     "block_008702": "section",
     "block_008750": "section",
