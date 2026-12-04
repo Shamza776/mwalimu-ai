@@ -13,8 +13,8 @@ Modes: "dense" (BGE-M3 + Chroma), "bm25" (keyword index, keyword_index.py),
 "hybrid" (weighted Reciprocal Rank Fusion of the top 50 of each).
 
 Each hit: chunk_id, score (dense: cosine similarity; bm25: BM25 score;
-hybrid: RRF score),
-heading_path, kind, form_level, snippet (and full text under "text").
+hybrid: RRF score), heading_path, kind, form_level,
+has_low_confidence_answer, snippet (and full text under "text").
 The model and the collection are loaded once per process. Runs offline
 (HF_HUB_OFFLINE=1) because BGE-M3 is already in the local cache.
 """
@@ -150,6 +150,7 @@ def search(query, form=None, topic_id=None, kinds=None, k=5, query_embedding=Non
             "heading_path": meta.get("heading_path"),
             "kind": meta.get("chunk_kind"),
             "form_level": meta.get("form_level"),
+            "has_low_confidence_answer": bool(meta.get("has_low_confidence_answer")),
             "snippet": " ".join(doc.split())[:SNIPPET],
             "text": doc,
         })
