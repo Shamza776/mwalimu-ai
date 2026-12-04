@@ -272,7 +272,7 @@ def ask(question, form=None, kinds=None, k=5, llms=None, topic_id=None,
     if dry_run:
         out = {"docs": retriever.invoke(question), "answer": None}
     else:
-        chain = build_chain(retriever, llms or get_llms(), used, shortcut)
+        chain = build_chain(retriever, get_llms() if llms is None else llms, used, shortcut)
         out = chain.invoke({"question": question, "form": form or "1-4"})
     sources = list(dict.fromkeys(d.metadata["heading_path"] for d in out["docs"]))
     refused = shortcut and is_weak(out["docs"])
