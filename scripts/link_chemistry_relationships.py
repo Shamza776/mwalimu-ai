@@ -9,7 +9,8 @@ Relations
   question_has_subquestion
       A numbered question ("1.", "2)") -> its lettered parts ("(a)"),
       and a lettered part -> its roman parts ("(i)"), inside the same
-      section and question number. Parts must look like questions
+      section and question number, never across a heading (open questions
+      are closed at every parent change). Parts must look like questions
       (question verb, "?", mark allocation or revision_question label).
   question_has_answer
       Never from adjacency alone. Two sources:
@@ -194,9 +195,15 @@ def main():
                           "relation": relation, "confidence": confidence, "cue": cue})
 
     # ---- question_has_subquestion --------------------------------------
+    # Open questions are closed at every heading (parent change), so a
+    # sub-question edge never crosses a heading.
     owner = {}   # (sec, num) -> numbered question block; (sec, num, letter) -> part
+    prev_parent = None
     for r in content:
         bid, t = r["block_id"], text_of(r)
+        if r.get("parent_block_id") != prev_parent:
+            owner.clear()
+            prev_parent = r.get("parent_block_id")
         sec, num, letter, roman = path_of[bid]
         level = labelled[bid]
         if not level:

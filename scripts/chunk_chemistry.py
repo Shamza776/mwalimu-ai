@@ -40,8 +40,10 @@ Rules
 - Blocks with duplicate_in_run=True are skipped (copied passages); isolated
   duplicates are kept. Short lines (< 40 chars, never compared by dedup)
   lying inside a copied run are skipped with it, so no orphan "Observation"
-  or equation lines are left behind. Blank blocks are skipped. All are
-  listed in the report.
+  or equation lines are left behind. A whole heading group is skipped when
+  >= 60% of its non-blank content blocks duplicate another form's
+  canonical blocks (reworded copies would otherwise leave fragments).
+  Blank blocks are skipped. All are listed in the report.
 - source_page is null: page mapping is not done yet.
 """
 
@@ -66,6 +68,7 @@ HARD_MAX = 480
 TINY = 80
 RUN_GAP = 6       # as in mark_chemistry_duplicates.py
 SHORT_LINE = 40   # dedup's MIN_CHARS: shorter lines were never compared
+GROUP_COPY_SHARE = 0.6
 
 QA_RELATIONS = {"question_has_subquestion", "question_has_answer",
                 "question_has_inline_answer"}
@@ -109,7 +112,9 @@ class Chunker:
         self.meta = next(r for r in self.records if r.get("record_type") == "document_metadata")
         self.edges = load_jsonl(RELATIONS_FILE)
         self.text = {}
-        self.skipped = {"duplicate_in_run": [], "inside_copied_run": [], "blank": []}
+        self.skipped = {"duplicate_in_run": [], "inside_copied_run": [], "blank": [],
+                        "mostly_copied_group": []}
+        self.skipped_groups = []
         self.inside_run = self.short_lines_inside_runs()
 
     def short_lines_inside_runs(self):
@@ -138,36 +143,80 @@ class Chunker:
 
     # ---------------------------------------------------------------- groups
     def heading_groups(self):
-        """Lists of content blocks between two headings (hard boundaries)."""
-        groups, current, key = [], [], None
+        """Lists of kept content blocks between two headings (hard boundaries)."""
+        raw, current, key = [], [], None
         for r in self.records:
             if r.get("hierarchy_role") != "content":
                 if current:
-                    groups.append(current)
+                    raw.append(current)
                 current, key = [], None
                 continue
             k = (r.get("form_level"), r.get("topic_block_id"), r.get("subtopic_block_id"),
                  r.get("section_block_id"), r.get("subsection_block_id"),
                  r.get("parent_block_id"))
             if key is not None and k != key and current:
-                groups.append(current)
+                raw.append(current)
                 current = []
             key = k
-            if r.get("duplicate_in_run"):
-                self.skipped["duplicate_in_run"].append(r["block_id"])
-                continue
-            if r["block_id"] in self.inside_run:
-                self.skipped["inside_copied_run"].append(r["block_id"])
-                continue
-            text = render(r)
-            if not text.strip(" |\n"):
-                self.skipped["blank"].append(r["block_id"])
-                continue
-            self.text[r["block_id"]] = text
             current.append(r)
         if current:
-            groups.append(current)
+            raw.append(current)
+
+        groups = []
+        for blocks in raw:
+            if self.mostly_other_form_copy(blocks):
+                continue
+            kept = []
+            for r in blocks:
+                if r.get("duplicate_in_run"):
+                    self.skipped["duplicate_in_run"].append(r["block_id"])
+                    continue
+                if r["block_id"] in self.inside_run:
+                    self.skipped["inside_copied_run"].append(r["block_id"])
+                    continue
+                text = render(r)
+                if not text.strip(" |\n"):
+                    self.skipped["blank"].append(r["block_id"])
+                    continue
+                self.text[r["block_id"]] = text
+                kept.append(r)
+            if kept:
+                groups.append(kept)
         return groups
+
+    def mostly_other_form_copy(self, blocks):
+        """Skip a whole heading group that is mostly a copy from another form.
+
+        When >= GROUP_COPY_SHARE of the group's non-blank content blocks are
+        duplicates whose canonical block is in another form, the group is a
+        reworded copy (e.g. Form 3 Carbon repeating Form 2); skipping only
+        the exact matches would leave fragments, so the whole group goes.
+        """
+        nonblank = [r for r in blocks if render(r).strip(" |\n")]
+        if not nonblank:
+            return False
+        copies = [r for r in nonblank if r.get("is_duplicate") and
+                  self.by_id[r["duplicate_of_block_id"]].get("form_level") != r.get("form_level")]
+        if len(copies) / len(nonblank) < GROUP_COPY_SHARE:
+            return False
+        parent = blocks[0].get("parent_block_id")
+        canon_parents = Counter(self.by_id[r["duplicate_of_block_id"]].get("parent_block_id")
+                                for r in copies)
+        canon_parent = canon_parents.most_common(1)[0][0]
+        self.skipped_groups.append({
+            "heading_block_id": parent,
+            "heading": clean(self.by_id[parent].get("text")) if parent else None,
+            "form_level": blocks[0].get("form_level"),
+            "blocks": len(nonblank),
+            "other_form_duplicates": len(copies),
+            "unique_dropped": [r["block_id"] for r in nonblank if not r.get("is_duplicate")],
+            "canonical_heading_block_id": canon_parent,
+            "canonical_heading": clean(self.by_id[canon_parent].get("text")) if canon_parent else None,
+            "canonical_form": self.by_id[canon_parent].get("form_level") if canon_parent else None,
+        })
+        for r in blocks:
+            self.skipped["mostly_copied_group"].append(r["block_id"])
+        return True
 
     # ----------------------------------------------------------------- units
     def units(self, group):
@@ -457,7 +506,9 @@ def main():
         f"{sum(c['has_low_confidence_answer'] for c in chunks)}",
         f"Skipped blocks: duplicate_in_run {len(chunker.skipped['duplicate_in_run'])}, "
         f"short lines inside copied runs {len(chunker.skipped['inside_copied_run'])}, "
-        f"blank {len(chunker.skipped['blank'])}",
+        f"blank {len(chunker.skipped['blank'])}, "
+        f"whole mostly-copied groups {len(chunker.skipped_groups)} "
+        f"({len(chunker.skipped['mostly_copied_group'])} blocks)",
         "Validation: " + ("OK" if not problems else "; ".join(problems[:10])),
         f"Question links crossing a heading (not kept together, by design): "
         f"{len(chunker.cross_heading_links)} "
@@ -477,6 +528,14 @@ def main():
     skipped = chunker.skipped["duplicate_in_run"]
     for i in range(0, len(skipped), 10):
         lines.append("  " + " ".join(b[6:] for b in skipped[i:i + 10]))
+    lines.append(f"\nSkipped mostly-copied heading groups (>= {GROUP_COPY_SHARE:.0%} "
+                 f"duplicates of another form):")
+    for g in chunker.skipped_groups:
+        lines.append(f"  F{g['form_level']} {g['heading_block_id']} \"{(g['heading'] or '')[:50]}\": "
+                     f"{g['other_form_duplicates']}/{g['blocks']} copies of F{g['canonical_form']} "
+                     f"{g['canonical_heading_block_id']} \"{(g['canonical_heading'] or '')[:40]}\"; "
+                     f"non-duplicate blocks dropped {len(g['unique_dropped'])}: "
+                     + " ".join(b[6:] for b in g["unique_dropped"]))
     lines.append("Skipped short lines inside copied runs:")
     inside = chunker.skipped["inside_copied_run"]
     for i in range(0, len(inside), 10):
