@@ -50,6 +50,7 @@ MODELS = {
                 "passage": "passage: ", "max_seq": 512},
 }
 KS = (1, 5, 10)
+CHECKPOINT_BATCHES = 5   # save partial embeddings every 5 batches
 DOWNLOAD_TRIES = 3
 
 
@@ -76,9 +77,11 @@ def download(names):
                 path = Path(snapshot_download(
                     repo,
                     # weights for sentence-transformers only; skip ONNX etc.
+                    # BGE-M3 ships pytorch_model.bin (no model.safetensors)
                     allow_patterns=["*.json", "*.txt", "*.model", "*.safetensors",
-                                    "sentencepiece*", "tokenizer*", "1_Pooling/*",
-                                    "modules.json"],
+                                    "pytorch_model.bin", "sentencepiece*",
+                                    "tokenizer*", "1_Pooling/*", "modules.json"],
+                    ignore_patterns=["onnx/*"],
                 ))
                 size = sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
                 print(f"[{name}] ok: {size / 1e9:.2f} GB at {path}")
@@ -104,12 +107,38 @@ def encode_chunks(name, model, chunks, batch_size):
         print(f"[{name}] using cached embeddings {npy.name}")
         return np.load(npy), 0.0
     texts = [cfg["passage"] + c["embed_text"] for c in chunks]
-    start = time.time()
-    emb = model.encode(texts, batch_size=batch_size, normalize_embeddings=True,
-                       show_progress_bar=True, convert_to_numpy=True)
-    seconds = time.time() - start
     EMB_DIR.mkdir(parents=True, exist_ok=True)
-    np.save(npy, emb.astype(np.float32))
+
+    # Resumable: encode in slices and checkpoint after each one, so a laptop
+    # sleep or disconnect only loses the current slice.
+    part_npy = EMB_DIR / f"{name}.partial.npy"
+    part_meta = EMB_DIR / f"{name}.partial.json"
+    parts, done, prior_s = [], 0, 0.0
+    if part_npy.exists() and part_meta.exists():
+        pm = json.loads(part_meta.read_text())
+        if pm.get("chunk_ids") == ids:
+            parts = [np.load(part_npy)]
+            done = pm["done"]
+            prior_s = pm.get("seconds", 0.0)
+            print(f"[{name}] resuming from checkpoint: {done}/{len(texts)} chunks done")
+    start = time.time()
+    step = batch_size * CHECKPOINT_BATCHES
+    while done < len(texts):
+        part = model.encode(texts[done:done + step], batch_size=batch_size,
+                            normalize_embeddings=True, show_progress_bar=False,
+                            convert_to_numpy=True).astype(np.float32)
+        parts.append(part)
+        done += len(part)
+        np.save(part_npy, np.concatenate(parts))
+        part_meta.write_text(json.dumps({"chunk_ids": ids, "done": done,
+                                         "seconds": prior_s + time.time() - start}))
+        print(f"[{name}] encoded {done}/{len(texts)} chunks "
+              f"({time.time() - start:.0f}s this run)", flush=True)
+    emb = np.concatenate(parts)
+    seconds = prior_s + time.time() - start
+    np.save(npy, emb)
+    part_npy.unlink(missing_ok=True)
+    part_meta.unlink(missing_ok=True)
     meta.write_text(json.dumps({"model": cfg["hf"], "chunk_ids": ids,
                                 "encode_seconds": round(seconds, 1)}))
     return emb, seconds

@@ -1,3 +1,5 @@
+# CPU-only PyTorch build comes from the PyTorch CPU index
+--extra-index-url https://download.pytorch.org/whl/cpu
 cffi==2.1.1
 charset-normalizer==3.5.3
 cryptography==51.0.0
@@ -17,3 +19,13 @@ pytz==2026.6
 six==1.17.0
 typing_extensions==4.16.0
 tzdata==2026.6
+
+# Embeddings (BGE-M3 chosen over multilingual-E5 by scripts/benchmark_embeddings.py)
+torch==2.14.1+cpu  # CPU build, from https://download.pytorch.org/whl/cpu
+sentence-transformers==6.3.0
+transformers==5.20.2
+tokenizers==0.23.3
+safetensors==0.8.0
+huggingface_hub==2.5.0
+scikit-learn==1.7.2
+scipy==1.15.3
