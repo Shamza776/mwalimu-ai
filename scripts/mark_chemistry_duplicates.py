@@ -20,7 +20,9 @@ Rules:
 - Paragraphs need >= MIN_CHARS characters after normalisation, so short
   lines ("Observation", "Solution", formulas) are never matched.
 - Tables are compared by their normalised cell text with the same limit.
-- The canonical copy is the first occurrence in document order.
+- The canonical copy is the first teaching occurrence (not inside a
+  practical, marking-scheme or revision section); if every copy is
+  non-teaching, the first occurrence in document order.
 """
 
 import json
@@ -42,6 +44,10 @@ MIN_CHARS = 40
 # each other in the canonical copy.
 RUN_GAP = 6
 MIN_RUN = 3
+
+# Copies inside these sections lose to a teaching copy when choosing
+# the canonical block.
+NON_TEACHING = {"practical_section", "marking_scheme", "revision_section"}
 
 # Leading list labels such as "1.", "(a)", "b)", "(iv)", "I.", "A:".
 LABEL_RE = re.compile(
@@ -87,10 +93,34 @@ def main():
     records = load_jsonl(INPUT_FILE)
     by_id = {r.get("block_id"): r for r in records if r.get("block_id")}
 
-    canonical_for = {}          # normalised text -> canonical block id
-    members = defaultdict(list)  # canonical id -> duplicate ids
-    output = []
+    # Pass 1: group content blocks by normalised text.
+    groups = defaultdict(list)   # normalised text -> block ids in order
+    for record in records:
+        if record.get("hierarchy_role") == "content":
+            norm = normalize(raw_text(record))
+            if len(norm) >= MIN_CHARS:
+                groups[norm].append(record["block_id"])
 
+    # Pass 2: choose the canonical copy of each group. Teaching content
+    # wins over practical / marking-scheme / revision copies; otherwise
+    # the first occurrence in the booklet.
+    def is_teaching(block_id):
+        section = by_id[block_id].get("section_block_id")
+        return not (section and by_id[section].get("hierarchy_role") in NON_TEACHING)
+
+    canonical_of = {}            # block id -> canonical block id
+    members = defaultdict(list)  # canonical id -> duplicate ids
+    for ids in groups.values():
+        if len(ids) < 2:
+            continue
+        teaching = [b for b in ids if is_teaching(b)]
+        canonical = teaching[0] if teaching else ids[0]
+        for b in ids:
+            if b != canonical:
+                canonical_of[b] = canonical
+                members[canonical].append(b)
+
+    output = []
     for record in records:
         out = dict(record)
         out["is_duplicate"] = False
@@ -98,19 +128,13 @@ def main():
         out["duplicate_group_id"] = None
         out["duplicate_match"] = None
 
-        if record.get("hierarchy_role") == "content":
-            norm = normalize(raw_text(record))
-            if len(norm) >= MIN_CHARS:
-                canonical = canonical_for.get(norm)
-                if canonical is None:
-                    canonical_for[norm] = record["block_id"]
-                else:
-                    same = exact_key(record) == exact_key(by_id[canonical])
-                    out["is_duplicate"] = True
-                    out["duplicate_of_block_id"] = canonical
-                    out["duplicate_group_id"] = f"dup_{canonical}"
-                    out["duplicate_match"] = "exact" if same else "normalized"
-                    members[canonical].append(record["block_id"])
+        canonical = canonical_of.get(record.get("block_id"))
+        if canonical:
+            same = exact_key(record) == exact_key(by_id[canonical])
+            out["is_duplicate"] = True
+            out["duplicate_of_block_id"] = canonical
+            out["duplicate_group_id"] = f"dup_{canonical}"
+            out["duplicate_match"] = "exact" if same else "normalized"
         output.append(out)
 
     # Give canonical copies their group id too.
