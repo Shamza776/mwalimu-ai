@@ -85,6 +85,7 @@ def main():
     args = parser.parse_args()
 
     import chromadb
+    from chromadb.config import Settings
 
     chunks = load_jsonl(CHUNKS_FILE)
     emb = load_embeddings(chunks)
@@ -92,7 +93,8 @@ def main():
         raise SystemExit(f"{len(emb)} embeddings for {len(chunks)} chunks")
 
     CHROMA_DIR.mkdir(parents=True, exist_ok=True)
-    client = chromadb.PersistentClient(path=str(CHROMA_DIR))
+    client = chromadb.PersistentClient(
+        path=str(CHROMA_DIR), settings=Settings(anonymized_telemetry=False))
     if args.rebuild:
         try:
             client.delete_collection(COLLECTION)

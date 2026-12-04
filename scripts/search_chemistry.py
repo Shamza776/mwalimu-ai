@@ -42,7 +42,9 @@ def get_collection():
     global _collection
     if _collection is None:
         import chromadb
-        client = chromadb.PersistentClient(path=str(CHROMA_DIR))
+        from chromadb.config import Settings
+        client = chromadb.PersistentClient(
+            path=str(CHROMA_DIR), settings=Settings(anonymized_telemetry=False))
         _collection = client.get_collection(COLLECTION)
     return _collection
 
