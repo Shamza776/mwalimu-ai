@@ -30,10 +30,24 @@ def load_jsonl(path):
 # Explicit corrections based on our manual inspection.
 ROLE_OVERRIDES = {
     # Form 1
-    "block_001123": "subtopic",
-    "block_001439": "subtopic",
+    "block_000229": "topic",       # CLASSIFICATION OF SUBSTANCES
+    "block_000310": "topic",       # METHODS OF SEPARATING MIXTURES
+    "block_000556": "topic",       # AIR OXYGEN AND COMBUSTION
+    "block_000557": "subtopic",    # A. THE ATMOSPHERE
+    "block_000687": "subtopic",    # B. OXYGEN
+    "block_001023": "topic",       # WATER AND HYDROGEN
+    "block_001024": "subtopic",    # A. WATER
+    "block_001123": "section",     # REACTION OF WATER WITH METALS (under A. Water)
+    "block_001237": "subtopic",    # HYDROGEN (B. Hydrogen under Water and Hydrogen)
+    "block_001438": "topic",       # ACIDS, BASES AND INDICATORS
+    "block_001439": "subtopic",    # INTRODUCTION TO ACIDS, BASES AND INDICATORS
 
     # Form 2
+    "block_001627": "topic",       # INTRODUCTION TO ELECTROLYSIS (ELECTROLYTIC CELL)
+    "block_001734": "topic",       # CHEMICAL BONDING AND STRUCTURE
+    "block_002130": "subtopic",    # B. CHEMICAL STRUCTURE
+    "block_002401": "subtopic",    # C. PERIODICITY OF BONDING AND STRUCTURE
+    "block_004192": "topic",       # INTRODUCTION TO SALTS
     "block_001735": "subtopic",
     "block_001744": "section",
     "block_001991": "section",
@@ -49,7 +63,24 @@ ROLE_OVERRIDES = {
     "block_003607": "subtopic",
 
     # Form 3
-    "block_004529": "subtopic",
+    "block_004528": "topic",       # CHEMISTRY OF CARBON
+    "block_004529": "subtopic",    # CHEMISTRY OF CARBON / A: CARBON (kept as its own record)
+    "block_004578": "subtopic",    # B: COMPOUNDS OF CARBON
+    "block_005163": "topic",       # CHEMISTRY OF CHLORINE
+    "block_005164": "subtopic",    # A. CHLORINE
+    "block_005389": "subtopic",    # B: THE HALOGENS
+    "block_005487": "subtopic",    # C. HYDROGEN CHLORIDE
+    "block_005638": "subtopic",    # D: CHLORIDE (Cl-) SALTS
+    "block_005934": "topic",       # CHEMISTRY OF NITROGEN
+    "block_005935": "subtopic",    # A. NITROGEN
+    "block_005976": "subtopic",    # B. OXIDES OF NITROGEN
+    "block_006136": "subtopic",    # C. AMMONIA (NH3)
+    "block_006537": "topic",       # CHEMISTRY OF SULPHUR
+    "block_006538": "subtopic",    # A. SULPHUR (S)
+    "block_006669": "subtopic",    # B. COMPOUNDS OF SULPHUR
+    "block_007570": "topic",       # ORGANIC CHEMISTRY 1 & 2
+    "block_007579": "subtopic",    # A. HYDROCARBONS (HCs)
+    "block_009979": "topic",       # THE MOLE
 
     # Alkanols: sections beneath inferred parent block_008691.
     "block_008702": "section",
@@ -67,6 +98,11 @@ ROLE_OVERRIDES = {
     "block_009273": "section",
     "block_009325": "section",
     "block_009500": "subtopic",
+
+    # Form 4
+    "block_011407": "topic",       # ACIDS, BASES AND SALTS
+    "block_011408": "subtopic",    # A. ACIDS AND BASES
+    "block_013064": "topic",       # CHEMISTRY OF METALS
 
     # Form 4: Chemistry of Metals sections.
     "block_013074": "section",
@@ -157,7 +193,7 @@ INFERRED_HEADINGS = {
 # Two source blocks forming one logical heading.
 HEADING_CONTINUATIONS = {
     "block_015178": {
-        "logical_heading_id": "heading_015177",
+        "logical_heading_id": "heading_block_015177",
         "continues_block_id": "block_015177",
         "reason": "Subtitle belonging to the preceding heading",
     }
@@ -202,6 +238,19 @@ def main():
         record = dict(original)
         block_id = record.get("block_id")
 
+        # The document metadata record is not part of the hierarchy.
+        if record.get("record_type") == "document_metadata":
+            record["hierarchy_role"] = "document_metadata"
+            record["unresolved_heading_role"] = None
+            for field in ("parent_block_id", "topic_block_id",
+                          "subtopic_block_id", "section_block_id",
+                          "hierarchy_confidence", "hierarchy_reason",
+                          "logical_heading_id"):
+                record[field] = None
+            counts[record["hierarchy_role"]] += 1
+            output_records.append(record)
+            continue
+
         # Preserve the original form assignment.
         form_level = record.get("form_level")
 
@@ -238,6 +287,14 @@ def main():
             confidence = 0.95
             reason = continuation["reason"]
 
+        # Unresolved candidates are not structural headings: they must
+        # not open or close any hierarchy level. They stay in the review.
+        proposed_unresolved_role = None
+        if role and (role.endswith("_candidate")
+                     or role == "ambiguous_heading"):
+            proposed_unresolved_role = role
+            role = None
+
         # Reset hierarchy when a new form begins.
         if role == "form_heading":
             current_form = block_id
@@ -266,11 +323,16 @@ def main():
             )
             current_section = block_id
 
-        elif role in {"revision_section", "practical_section",
-                       "marking_scheme"}:
-            parent_block_id = current_form
+        elif role == "revision_section":
+            parent_block_id = current_topic or current_form
             current_subtopic = None
-            current_section = None
+            current_section = block_id
+
+        elif role in {"practical_section", "marking_scheme"}:
+            parent_block_id = current_form
+            current_topic = None
+            current_subtopic = None
+            current_section = block_id
 
         elif role == "heading_continuation":
             parent_block_id = continuation["continues_block_id"]
@@ -306,9 +368,19 @@ def main():
             topic_id = current_topic
             subtopic_id = current_subtopic
             section_id = current_section
+            # Ordinary content (no structural role) hangs off the
+            # innermost open heading. Form headings keep parent None.
+            if role is None:
+                parent_block_id = (
+                    current_section
+                    or current_subtopic
+                    or current_topic
+                    or current_form
+                )
 
         # Add hierarchy metadata without deleting original fields.
         record["hierarchy_role"] = role or "content"
+        record["unresolved_heading_role"] = proposed_unresolved_role
         record["parent_block_id"] = parent_block_id
         record["topic_block_id"] = topic_id
         record["subtopic_block_id"] = subtopic_id
