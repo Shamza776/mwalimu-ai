@@ -1,0 +1,168 @@
+"""Mwalimu AI - KCSE Chemistry tutor (Streamlit chat UI).
+
+Two modes:
+  * API mode: if MWALIMU_API_URL is set (e.g. http://127.0.0.1:8000), questions
+    go to the FastAPI backend's POST /ask and topics come from GET /topics.
+  * In-process mode (default): imports the tutor directly, loaded once with
+    st.cache_resource, so the app can be deployed on its own.
+
+Run from the project root:
+    .venv/bin/streamlit run frontend/streamlit_app.py
+"""
+
+import os
+import sys
+from pathlib import Path
+
+import streamlit as st
+
+BASE = Path(__file__).resolve().parents[1]
+API_URL = (os.getenv("MWALIMU_API_URL") or "").rstrip("/")
+
+st.set_page_config(page_title="Mwalimu AI - Chemistry", page_icon="⚗️", layout="centered")
+
+
+# --- Back ends ---------------------------------------------------------------
+
+@st.cache_resource(show_spinner="Loading the chemistry notes (first time takes a minute)...")
+def load_local():
+    sys.path.insert(0, str(BASE / "scripts"))
+    import rag_tutor
+    import search_chemistry
+    from chemistry_topics import load_topics, topic_titles
+
+    search_chemistry.get_model()
+    search_chemistry.get_collection()
+    search_chemistry.get_bm25()
+    topics = load_topics()
+    titles = topic_titles(topics)
+    return rag_tutor, rag_tutor.get_llms(), topics, titles
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def api_topics():
+    import requests
+    r = requests.get(f"{API_URL}/topics", timeout=30)
+    r.raise_for_status()
+    return r.json()
+
+
+def get_topics():
+    if API_URL:
+        return api_topics()
+    return load_local()[2]
+
+
+def ask(question, form, topic_id):
+    """-> {answer, sources[{heading, form, topic, score, chunk_id}], model, latency_ms, refused}"""
+    if API_URL:
+        import requests
+        r = requests.post(f"{API_URL}/ask", timeout=300,
+                          json={"question": question, "form": form, "topic_id": topic_id})
+        if r.status_code == 503:
+            raise RuntimeError(r.json().get("detail", "service busy"))
+        r.raise_for_status()
+        return r.json()
+    rag_tutor, llms, _, titles = load_local()
+    res = rag_tutor.ask(question, form=form, topic_id=topic_id, llms=llms)
+    return {
+        "answer": res["answer"], "model": res["model"], "refused": res["refused"],
+        "latency_ms": int(res["seconds"] * 1000),
+        "sources": [{"chunk_id": d.metadata["chunk_id"], "form": d.metadata["form"],
+                     "topic": titles.get(d.metadata.get("topic_id")),
+                     "heading": d.metadata["heading_path"], "score": d.metadata["score"],
+                     "low_confidence_answer": d.metadata["has_low_confidence_answer"]}
+                    for d in res["docs"]],
+    }
+
+
+def friendly_error(e):
+    text = str(e)
+    if "429" in text or "rate" in text.lower() or "busy" in text.lower():
+        return ("The free AI model is busy right now (rate limit). Please wait a minute "
+                "and ask again. / Huduma ina shughuli nyingi sasa hivi; tafadhali subiri "
+                "dakika moja kisha uulize tena.")
+    return f"Sorry, something went wrong: {type(e).__name__}. Please try again."
+
+
+# --- Sidebar -----------------------------------------------------------------
+
+with st.sidebar:
+    st.header("⚗️ Mwalimu AI")
+    form_label = st.selectbox("Form / Kidato", ["All forms", "Form 1", "Form 2", "Form 3", "Form 4"])
+    form = None if form_label == "All forms" else int(form_label[-1])
+
+    topic_id = None
+    try:
+        forms = get_topics()["forms"]
+        options = {"All topics": None}
+        for f in forms:
+            if form is None or f["form"] == form:
+                for t in f["topics"]:
+                    options[f"F{f['form']}: {t['title'].title()}"] = t["topic_id"]
+        topic_id = options[st.selectbox("Topic / Mada (optional)", list(options))]
+    except Exception as e:  # noqa: BLE001
+        st.caption(f"Topics unavailable ({type(e).__name__})")
+
+    st.caption("Mode: " + (f"API ({API_URL})" if API_URL else "in-process"))
+    if st.button("Clear chat / Futa mazungumzo"):
+        st.session_state.messages = []
+        st.rerun()
+
+# --- Intro -------------------------------------------------------------------
+
+st.title("Mwalimu AI · KCSE Chemistry")
+st.markdown(
+    "Ask any **Form 1-4 Chemistry** question (8-4-4 / KCSE). Answers come only from "
+    "the class notes, with the sources shown.  \n"
+    "*Uliza swali lolote la **Kemia ya Kidato cha 1-4**. Majibu yanatoka kwenye notes "
+    "za darasa pekee, pamoja na vyanzo vyake.*"
+)
+with st.expander("Example questions / Mifano ya maswali"):
+    st.markdown(
+        "- 🇬🇧 *Describe the fountain experiment for ammonia.*\n"
+        "- 🇰🇪 *Eleza sheria ya Boyle kuhusu ujazo na shinikizo la gesi.*\n"
+        "- 🗣️ *Rate ya reaction inaongezeka aje ukiongeza temperature?*\n"
+        "- 🗣️ *Hydrogen huwa inatest aje, ile pop sound ni gani?*"
+    )
+
+# --- Chat --------------------------------------------------------------------
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+
+
+def show_sources(msg):
+    sources = msg.get("sources") or []
+    if not sources:
+        return
+    with st.expander(f"Sources / Vyanzo ({len(sources)})"
+                     + (f" · {msg['model']} · {msg['latency_ms'] / 1000:.1f}s"
+                        if msg.get("model") else "")):
+        for s in sources:
+            flag = " ⚠️ low-confidence answer" if s.get("low_confidence_answer") else ""
+            st.markdown(f"- **{s['heading']}**  \n  Form {s['form']} · "
+                        f"{(s.get('topic') or '-').title()} · score {s['score']:.3f}{flag}")
+
+
+for msg in st.session_state.messages:
+    with st.chat_message(msg["role"]):
+        st.markdown(msg["content"])
+        if msg["role"] == "assistant":
+            show_sources(msg)
+
+question = st.chat_input("Ask a chemistry question / Uliza swali la kemia")
+if question:
+    st.session_state.messages.append({"role": "user", "content": question})
+    with st.chat_message("user"):
+        st.markdown(question)
+    with st.chat_message("assistant"):
+        with st.spinner("Mwalimu is thinking... / Mwalimu anafikiria..."):
+            try:
+                res = ask(question, form, topic_id)
+                msg = {"role": "assistant", "content": res["answer"], **res}
+            except Exception as e:  # noqa: BLE001
+                msg = {"role": "assistant", "content": friendly_error(e)}
+        st.markdown(msg["content"])
+        show_sources(msg)
+    st.session_state.messages.append(msg)

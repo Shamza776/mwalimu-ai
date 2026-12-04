@@ -11,10 +11,8 @@ loaded once at startup and reused. Run from the project root:
     .venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8000
 """
 
-import json
 import sys
 import time
-from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional
@@ -28,29 +26,9 @@ sys.path.insert(0, str(BASE / "scripts"))
 
 import rag_tutor  # noqa: E402
 import search_chemistry  # noqa: E402
-
-CHUNKS_FILE = BASE / "data" / "processed" / "chemistry" / "chemistry_chunks.jsonl"
+from chemistry_topics import load_topics, topic_titles  # noqa: E402
 
 STATE = {}
-
-
-def load_topics():
-    """{form: [{topic_id, title, chunks}]} from the chunk metadata (heading_path level 2)."""
-    titles = defaultdict(Counter)
-    with CHUNKS_FILE.open(encoding="utf-8") as f:
-        for line in f:
-            if not line.strip():
-                continue
-            c = json.loads(line)
-            if not c.get("topic_id"):
-                continue
-            parts = c["heading_path"].split(" > ")
-            titles[(c["form_level"], c["topic_id"])][parts[1] if len(parts) > 1 else "?"] += 1
-    forms = defaultdict(list)
-    for (form, topic_id), counter in sorted(titles.items()):
-        forms[form].append({"topic_id": topic_id, "title": counter.most_common(1)[0][0],
-                            "chunks": sum(counter.values())})
-    return {"forms": [{"form": f, "topics": forms[f]} for f in sorted(forms)]}
 
 
 @asynccontextmanager
@@ -61,8 +39,7 @@ async def lifespan(app: FastAPI):
     search_chemistry.get_bm25()
     STATE["llms"] = rag_tutor.get_llms()
     STATE["topics"] = load_topics()
-    STATE["topic_titles"] = {t["topic_id"]: t["title"]
-                             for f in STATE["topics"]["forms"] for t in f["topics"]}
+    STATE["topic_titles"] = topic_titles(STATE["topics"])
     STATE["startup_s"] = round(time.perf_counter() - t, 1)
     yield
     STATE.clear()
