@@ -260,12 +260,11 @@ ROLE_OVERRIDES = {
     "block_003565": "subtopic",    # (b)Allotropes of Carbon (F2)
     "block_003574": "section",     # I. Burning
     "block_003587": "section",     # II. Reducing agent
-    "block_003614": "section",     # (a)Occurrence
-    "block_003618": "section",     # (b)School Laboratory preparation
-    "block_003620": "section",     # (c)Properties of carbon(IV)oxide gas(Questions)
-    "block_003680": "subsection",  # (i) Marble chips with dilute sulphuric (VI) acid.
-    "block_003687": "subsection",  # (ii) Lead (II) carbonate with dilute HCl
-    "block_003704": "subsection",  # (ii) Carbon (II) Oxide (CO)
+    "block_003613": "section",     # (i) Carbon(IV)Oxide (CO2) (not bold)
+    "block_003614": "subsection",  # (a)Occurrence
+    "block_003618": "subsection",  # (b)School Laboratory preparation
+    "block_003620": "subsection",  # (c)Properties of carbon(IV)oxide gas(Questions)
+    "block_003704": "section",     # (ii) Carbon (II) Oxide (CO)
     "block_003705": "subsection",  # (a)Occurrence
     "block_003707": "subsection",  # (b)School Laboratory preparation
     "block_003709": "subsection",  # (c)Properties of Carbon (II) Oxide(Questions)
@@ -277,12 +276,11 @@ ROLE_OVERRIDES = {
     "block_004536": "section",     # (b)Allotropes of Carbon (F3)
     "block_004545": "subsection",  # I. Burning
     "block_004558": "subsection",  # II. Reducing agent
-    "block_004585": "section",     # (a)Occurrence
-    "block_004589": "section",     # (b)School Laboratory preparation
-    "block_004591": "section",     # (c)Properties of carbon(IV)oxide gas(Questions)
-    "block_004651": "subsection",  # (i) Marble chips with dilute sulphuric (VI) acid.
-    "block_004658": "subsection",  # (ii) Lead (II) carbonate with dilute HCl
-    "block_004675": "subsection",  # (ii) Carbon (II) Oxide (CO)
+    "block_004584": "section",     # (i) Carbon(IV)Oxide (CO2) (not bold)
+    "block_004585": "subsection",  # (a)Occurrence
+    "block_004589": "subsection",  # (b)School Laboratory preparation
+    "block_004591": "subsection",  # (c)Properties of carbon(IV)oxide gas(Questions)
+    "block_004675": "section",     # (ii) Carbon (II) Oxide (CO)
     "block_004676": "subsection",  # (a)Occurrence
     "block_004678": "subsection",  # (b)School Laboratory preparation
     "block_004680": "subsection",  # (c)Properties of Carbon (II) Oxide(Questions)
@@ -447,6 +445,78 @@ ROLE_OVERRIDES = {
     "block_016532": "section",     # (e)Standard enthalpy/heat of formation
     "block_016627": "subsection",  # a)Practical example 1
     "block_016677": "subsection",  # b)Practical example II
+
+    # ---- Cleanup: missed non-bold headings and runs > 250 blocks ----
+    # Form 1: Bunsen burner (under (h) Apparatus for heating/Burners)
+    "block_000203": "section",     # (a)Diagram of a Bunsen burner
+    "block_000213": "section",     # (b)Procedure for lighting/igniting a Bunsen burner
+    "block_000219": "section",     # (c)Bunsen burner flames
+    # Atomic structure (002646-002648 before these are a preview list)
+    "block_002649": "subtopic",    # (i)Protons
+    "block_002654": "subtopic",    # (ii)Electrons
+    "block_002659": "subtopic",    # (iii)Neutrons
+    # Periodicity: chemical families (source repeats "(c)")
+    "block_003173": "subtopic",    # Group I elements: Alkali metals (not bold)
+    "block_003267": "subtopic",    # Group II elements: Alkaline earth metals
+    "block_003423": "subtopic",    # (c)Group VII elements: Halogens
+    "block_003534": "subtopic",    # (c)Group VIII elements: Noble gases (not bold)
+    # Carbon F2: compounds of carbon (source repeats "(iii)")
+    "block_003799": "section",     # (iii)Carbonate(IV) and hydrogen carbonate(IV)
+    "block_003863": "subsection",  # (a)Using Lead(II) nitrate(V) (not bold)
+    "block_003937": "section",     # (iii) Sodium carbonate(IV) (Na2CO3)
+    "block_003938": "subsection",  # (a)Extraction of sodium carbonate from soda ash
+    "block_003952": "subsection",  # b)The Solvay process
+    # Carbon F3: same structure as F2 (duplicated text)
+    "block_004770": "section",     # (iii)Carbonate(IV) and hydrogen carbonate(IV)
+    "block_004834": "subsection",  # (a)Using Lead(II) nitrate(V) (not bold)
+    "block_004908": "section",     # (iii) Sodium carbonate(IV) (Na2CO3)
+    "block_004909": "subsection",  # (a)Extraction of sodium carbonate from soda ash
+    "block_004923": "subsection",  # b)The Solvay process
+    # Sulphur allotropes
+    "block_006563": "subsection",  # (i)Plastic sulphur- (not bold)
+    "block_006565": "subsection",  # (ii)Colloidal sulphur- (not bold)
+    # Alkenes (under (ii) Alkenes; source repeats "(d)")
+    "block_007948": "subsection",  # (d)School laboratory preparation of alkenes
+    "block_008000": "subsection",  # (e)Properties of alkenes (not bold)
+    "block_008491": "subsection",  # (c)Test for the presence of C=C double bond
+    "block_008503": "subsection",  # (d)Some uses of Alkenes
+    # Form 4 Acids, Bases and Salts
+    "block_011775": "section",     # (a)effect of heat on chlorides
+    "block_011779": "section",     # (b)effect of heat on nitrate(V)
+    "block_011796": "section",     # (c) effect of heat on nitrate(V) (source text)
+    "block_011801": "section",     # (d) effect of heat on carbonates and hydrogen carbonates
+    "block_011819": "section",     # (a)Reaction of cation with sodium/potassium hydroxide
+    "block_011827": "section",     # (b)Reaction of cation with aqueous ammonia
+    "block_011848": "section",     # (d)Reaction of cation with sulphate ions
+    "block_011854": "section",     # (e)Reaction of cation with carbonate ions
+    "block_011867": "section",     # (f) Reaction of cation with sulphide ions
+    "block_012165": "section",     # (a)temporary hardness of water
+    "block_012172": "section",     # (b)permanent hardness of water
+    "block_012176": "subsection",  # (i)Boiling/heating.
+    "block_012181": "subsection",  # (ii)Adding sodium carbonate/Washing soda.
+    "block_012197": "subsection",  # (iii)Adding calcium hydroxide/Lime water
+    "block_012202": "subsection",  # (iv)Adding aqueous ammonia
+    "block_012207": "subsection",  # (v)Use of ion-exchange permutit
+    "block_012224": "subsection",  # (vi)Deionization /demineralization
+    # Electrochemistry: (iii) Electrolysis (flattened to subsection level)
+    "block_014197": "subsection",  # a)Electrolysis of molten Lead(II)chloride
+    "block_014210": "subsection",  # b)Electrolysis of molten Zinc bromide
+    "block_014223": "subsection",  # c)Electrolysis of molten sodium chloride
+    "block_014236": "subsection",  # d)Electrolysis of molten Aluminium (III)oxide
+    "block_014250": "subsection",  # Position of cations and anions in the electrochemical series
+    "block_014335": "subsection",  # Concentration of the electrolytes
+    "block_014338": "subsection",  # (i)Electrolysis of dilute and concentrated NaCl
+    "block_014388": "subsection",  # (ii)Electrolysis of dilute and concentrated HCl
+    "block_014437": "subsection",  # Nature of electrodes used in the electrolytic cell
+    "block_014440": "subsection",  # (i)Electrolysis of copper(II) sulphate(VI) solution
+    "block_014497": "subsection",  # (a)Extraction of reactive metals from their ores.
+    "block_014499": "subsection",  # (b)Purifying copper after extraction
+    "block_014503": "subsection",  # (c)Electroplating
+    "block_014662": "subsection",  # Verifying Faraday 1st law of electrolysis
+    # Equilibria examples (not bold)
+    "block_015675": "section",     # (iv)Dissolving/ crystallization/distillation
+    "block_015681": "section",     # (i)Heating Hydrated salts/adding water
+    "block_015695": "section",     # (ii)Chemical sublimation
 }
 
 
