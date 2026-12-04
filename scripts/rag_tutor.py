@@ -172,6 +172,7 @@ def _gemini():
 
 def get_llms():
     """[(name, chat_model)] for every provider whose key exists, OpenRouter first."""
+    load_dotenv(BASE / ".env")
     llms = []
     for make in (_openrouter, _gemini):
         try:
