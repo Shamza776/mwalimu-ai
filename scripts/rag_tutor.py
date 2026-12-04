@@ -4,10 +4,11 @@ retriever (hybrid BGE-M3 + BM25, search_chemistry.py) -> notes formatted
 under their heading paths -> grounded tutor prompt -> chat model -> text.
 
 LLM providers (keys from .env, never printed):
-    OpenRouter  OPENROUTER_API_KEY  model OPENROUTER_MODEL, else a ":free" model
+    OpenRouter  OPENROUTER_API_KEY  free models DEFAULT_FREE_MODELS, in order
+                                    (or OPENROUTER_MODELS="a,b,c" / OPENROUTER_MODEL)
     Gemini      GEMINI_API_KEY      model GEMINI_MODEL, else a free "flash" model
-Whichever key exists is used first; the other is the fallback. One LLM call
-per question; HTTP 429 (rate limit) is retried with exponential backoff.
+OpenRouter models are tried first, Gemini last. A 429 (rate limit) moves to
+the next model at once; only when all are limited does it wait and retry.
 
 "Not in notes" shortcut: if the best dense (BGE-M3 cosine) match is below
 MIN_DENSE_SCORE, a fixed English + Kiswahili reply is returned and the LLM
@@ -137,21 +138,45 @@ PROMPT = ChatPromptTemplate.from_messages([("system", SYSTEM), ("human", "{quest
 
 # --- LLM providers -----------------------------------------------------------
 
+# Free OpenRouter models tried in this order (override: OPENROUTER_MODELS="a,b,c" in
+# .env; OPENROUTER_MODEL, if set, goes first). Chosen 2026-12-04 from the public
+# /models list: general chat models with >= 200k context, not music/vision/tool-only
+# or tiny ones. The router "openrouter/free" is the last resort.
+DEFAULT_FREE_MODELS = [
+    "particle-ai/particle-1:free",             # tested: grounded, good Kiswahili
+    "google/gemma-4-31b-it:free",              # strong multilingual open model
+    "nvidia/nemotron-3-ultra-550b-a55b:free",  # large general model
+    "openrouter/free",                         # OpenRouter's free-model router
+]
+
+
+def openrouter_models(key):
+    """Configured model list, minus any that OpenRouter no longer lists."""
+    wanted = [m.strip() for m in (os.getenv("OPENROUTER_MODELS") or "").split(",") if m.strip()]
+    wanted = wanted or list(DEFAULT_FREE_MODELS)
+    if os.getenv("OPENROUTER_MODEL"):
+        wanted.insert(0, os.getenv("OPENROUTER_MODEL"))
+    wanted = list(dict.fromkeys(wanted))
+    try:
+        from llm_classify_content import http_json
+        listed = {m["id"] for m in http_json(OPENROUTER_API + "/models",
+                                             {"Authorization": f"Bearer {key}"}).get("data", [])}
+        available = [m for m in wanted if m in listed]
+        return available or wanted
+    except Exception:  # noqa: BLE001 - listing is only a filter
+        return wanted
+
+
 def _openrouter():
     key = os.getenv("OPENROUTER_API_KEY")
     if not key:
         return None
     from langchain_openai import ChatOpenAI
-    from llm_classify_content import OpenRouter
-    model = os.getenv("OPENROUTER_MODEL")
-    if not model:
-        picker = OpenRouter(key)
-        picker.health_check()  # lists models; does not use a chat request
-        model = picker.model
-    llm = ChatOpenAI(model=model, base_url=OPENROUTER_API, api_key=key,
-                     temperature=TEMPERATURE, max_retries=0, timeout=120,
-                     default_headers={"X-Title": "Mwalimu AI tutor"})
-    return f"openrouter:{model}", llm
+    return [(f"openrouter:{model}",
+             ChatOpenAI(model=model, base_url=OPENROUTER_API, api_key=key,
+                        temperature=TEMPERATURE, max_retries=0, timeout=120,
+                        default_headers={"X-Title": "Mwalimu AI tutor"}))
+            for model in openrouter_models(key)]
 
 
 def _gemini():
@@ -171,7 +196,7 @@ def _gemini():
 
 
 def get_llms():
-    """[(name, chat_model)] for every provider whose key exists, OpenRouter first."""
+    """[(name, chat_model)]: the OpenRouter free models in order, then Gemini."""
     load_dotenv(BASE / ".env")
     llms = []
     for make in (_openrouter, _gemini):
@@ -184,7 +209,7 @@ def get_llms():
             print(f"(skipping {make.__name__[1:]}: {type(e).__name__})", file=sys.stderr)
             continue
         if got:
-            llms.append(got)
+            llms.extend(got if isinstance(got, list) else [got])
     if not llms:
         raise SystemExit("No LLM available: set OPENROUTER_API_KEY or GEMINI_API_KEY in .env "
                          "and install langchain-openai / langchain-google-genai")
@@ -198,24 +223,35 @@ def is_rate_limit(e):
 
 
 def resilient_llm(llms, used):
-    """One call per question; back off on 429; on other errors, try the next provider."""
+    """Try the models in order; a 429 moves on to the next model at once.
+
+    When every remaining model is rate limited, wait (10, 20, 40 s...) and go
+    round again, up to MAX_TRIES rounds. A model that fails for another reason
+    is dropped for this question. Only one model answers each question.
+    """
 
     def call(prompt_value):
-        errors = []
-        for name, llm in llms:
-            for attempt in range(MAX_TRIES):
+        errors, live = [], list(llms)
+        for attempt in range(MAX_TRIES):
+            limited = []
+            for name, llm in live:
                 try:
                     reply = llm.invoke(prompt_value)
                     used["model"] = name
                     return reply
                 except Exception as e:  # noqa: BLE001 - provider SDKs raise many types
-                    if is_rate_limit(e) and attempt < MAX_TRIES - 1:
-                        delay = BACKOFF_START * 2 ** attempt
-                        print(f"({name}: rate limited, retrying in {delay}s)", file=sys.stderr)
-                        time.sleep(delay)
-                        continue
-                    errors.append(f"{name}: {type(e).__name__}")
-                    break
+                    if is_rate_limit(e):
+                        print(f"({name}: rate limited, trying the next model)", file=sys.stderr)
+                        limited.append((name, llm))
+                    else:
+                        errors.append(f"{name}: {type(e).__name__}")
+            live = limited
+            if not live or attempt == MAX_TRIES - 1:
+                break
+            delay = BACKOFF_START * 2 ** attempt
+            print(f"(all models rate limited; waiting {delay}s)", file=sys.stderr)
+            time.sleep(delay)
+        errors += [f"{name}: rate limited" for name, _ in live]
         raise RuntimeError("all LLM providers failed: " + "; ".join(errors))
 
     return RunnableLambda(call)
