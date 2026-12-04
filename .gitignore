@@ -6,10 +6,16 @@
 __pycache__/
 *.pyc
 
-# Data
-data/raw/
-data/processed/
-data/assets/
+# Data (raw booklet, processed files, eval sets, embeddings) - never commit
+data/
+
+# Embeddings and model caches
+*.npy
+*.npz
+.cache/
+models/
+hf_cache/
+.huggingface/
 
 # Vector database
 storage/chroma/
