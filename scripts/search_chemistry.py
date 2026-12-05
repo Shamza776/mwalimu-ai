@@ -54,7 +54,7 @@ DEFAULT_WEIGHTS = (1.0, 1.0)
 FIGURE_COLLECTION = "chemistry_figures_bge_m3"
 FIGURE_BM25_FILE = BASE / "storage" / "keyword" / "chemistry_figures_bm25.json"
 FIGURE_SEARCH = os.getenv("MWALIMU_FIGURE_SEARCH", "1") != "0"
-FIGURE_WEIGHT = 0.5      # weight of the figure list in the RRF (chosen with eval_figure_search.py)
+FIGURE_WEIGHT = 1.0      # weight of the figure list in the RRF (chosen with eval_figure_search.py)
 FIGURE_CANDIDATES = 20
 # A figure counts as "matched" (shown first in the UI) when its dense cosine is
 # at least FIGURE_MIN_SCORE and within FIGURE_MARGIN of the best figure.
@@ -156,6 +156,13 @@ def figure_ranked(query, form=None, topic_id=None, kinds=None, query_embedding=N
         keyword = bm.search(query, form=form, topic_id=topic_id, kinds=kinds, k=n)
         for i, fid in enumerate(bm.ids):
             chunk_of.setdefault(fid, bm.meta[i]["chunk_id"])
+        # cosine for keyword-only hits (not in the dense top n), so they can
+        # still pass the "matched" threshold
+        missing = [fid for fid, _ in keyword if fid not in cosine]
+        if missing:
+            got = col.get(ids=missing, include=["embeddings"])
+            for fid, e in zip(got["ids"], got["embeddings"]):
+                cosine[fid] = float(sum(a * b for a, b in zip(embedding, e)))
     fused = rrf([dense, keyword], (1.0, 1.0)) if keyword else dense
     return [(fid, chunk_of[fid], s, cosine.get(fid)) for fid, s in fused if fid in chunk_of]
 

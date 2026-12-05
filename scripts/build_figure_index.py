@@ -1,7 +1,7 @@
 """Build the figure search index (separate from the note index).
 
 Indexes every figure that is linked to a note (images.jsonl, ok=True and
-chunk_id set). The indexed text is the figure caption (figure_captions.py)
+chunk_id set), except crops marked likely_blank by figure_captions.py. The indexed text is the figure caption (figure_captions.py)
 plus the AI description when there is one (describe_figures.py). The AI
 description is used for search only, never shown to the tutor as a fact.
 
@@ -55,7 +55,8 @@ def figure_text(r):
 def main():
     chunks = {c["chunk_id"]: c for c in load_jsonl(CHUNKS_FILE)}
     figs = [r for r in load_jsonl(IMAGES_FILE)
-            if r.get("ok") and r.get("chunk_id") in chunks and r.get("caption")]
+            if r.get("ok") and r.get("chunk_id") in chunks and r.get("caption")
+            and not r.get("likely_blank")]
     if not figs:
         raise SystemExit("No captioned, linked figures: run figure_captions.py first")
     texts = [figure_text(r) for r in figs]

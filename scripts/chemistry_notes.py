@@ -53,6 +53,7 @@ def get_note(chunk_id):
     """Full note as a dict, or None if the id is unknown.
 
     prev/next follow the booklet order and stay inside the same form.
+    image_ids leaves out figures marked likely_blank (empty crops).
     """
     chunks, index = _chunks()
     i = index.get(chunk_id)
@@ -76,7 +77,8 @@ def get_note(chunk_id):
         "section": c.get("section_heading"),
         "text": c["text"],
         "has_low_confidence_answer": bool(c.get("has_low_confidence_answer")),
-        "image_ids": c.get("image_ids") or [],
+        "image_ids": [i for i in c.get("image_ids") or []
+                      if not (_figures().get(i) or {}).get("likely_blank")],
         "prev_chunk_id": neighbour(i - 1),
         "next_chunk_id": neighbour(i + 1),
     }

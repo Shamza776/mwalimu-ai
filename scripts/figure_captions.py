@@ -11,7 +11,8 @@ For each figure in images.jsonl the caption is built from:
 Writes back to images.jsonl: caption (the text indexed for search),
 caption_line, caption_source (caption_before / caption_after / nearby_text /
 labels_only), heading_path, and, when describe_figures.py has described the
-figure, ai_description / ai_model / ai_date / ai_generated. Re-run after
+figure, ai_description / ai_model / ai_date / ai_generated, and likely_blank
+(the description says the picture is empty: a crop that missed the drawing). Re-run after
 extract_docx_images.py or describe_figures.py; it is idempotent.
 
 Usage:
@@ -33,6 +34,11 @@ DESCRIPTIONS_FILE = DATA / "figure_descriptions.jsonl"
 CAPTION_RE = re.compile(
     r"\b(diagrams?|fig(?:ure)?\.?|graphs?|sketch|chart|curves?|set[- ]?up|apparatus|"
     r"scheme|flow ?chart|structure|shown below|below shows?|study the|illustrated)\b", re.I)
+# The AI description says the picture is (nearly) empty: a PDF crop that missed
+# the drawing. Such figures get likely_blank=True and are left out of the
+# figure index and the note view until the crop is fixed.
+BLANK_RE = re.compile(r"\b(?:completely|entirely) (?:blank|white|empty)|\bis blank\b|"
+                      r"blank white|blank rectangular|empty white space", re.I)
 BEFORE = 4   # blocks searched before the figure for a caption line
 CONTEXT_CHARS = 220
 
@@ -115,6 +121,8 @@ def main():
             r.update(ai_description=d["ai_description"], ai_model=d["model"],
                      ai_date=d["date"], ai_generated=True)
             stats["ai_description"] += 1
+        r["likely_blank"] = bool(d and BLANK_RE.search(d["ai_description"]))
+        stats["likely_blank"] += r["likely_blank"]
         stats[source] += 1
         stats["with_labels"] += bool(lab)
 
