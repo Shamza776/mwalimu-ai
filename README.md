@@ -70,3 +70,13 @@ When a question asks for a picture ("show me the diagram…", "mchoro wa…",
 "set up ya…"), search also uses the figure index and the app shows the
 matching figure above the sources. AI descriptions are used for search only,
 never given to the tutor. `MWALIMU_FIGURE_SEARCH=0` turns figure search off.
+
+Every figure was checked by eye (`data/processed/chemistry/figure_review.jsonl`).
+Figures whose drawing is missing from the booklet PDF but present as pictures
+in the Word file are rebuilt from those pictures (`MEDIA_FIGURES`,
+`--recrop`), and wrong links are corrected with `FIGURE_LINK_OVERRIDES`
+(both in `extract_docx_images.py`). Figures reviewed as blank, clipped,
+duplicate or not a figure are hidden: they are never shown, and only their
+booklet caption is searched.
+
+Hosting notes: see [DEPLOY_STREAMLIT.md](DEPLOY_STREAMLIT.md).
