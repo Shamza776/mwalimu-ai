@@ -48,7 +48,7 @@ from langchain_core.retrievers import BaseRetriever
 from langchain_core.runnables import RunnableBranch, RunnableLambda, RunnablePassthrough
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chemistry_notes import get_note  # noqa: E402
+from chemistry_notes import get_figure, get_note  # noqa: E402
 from search_chemistry import search  # noqa: E402
 
 BASE = Path(__file__).resolve().parents[1]
@@ -95,6 +95,8 @@ class ChemistryRetriever(BaseRetriever):
                     "score": h["score"],
                     "dense_top_score": h["dense_top_score"],
                     "image_ids": (get_note(h["chunk_id"]) or {}).get("image_ids") or [],
+                    # figures of this note that match a "show me the diagram" question
+                    "matched_figures": h.get("matched_figures") or [],
                 },
             )
             for h in hits
@@ -112,6 +114,10 @@ def format_docs(docs):
                 if m.get("has_low_confidence_answer") else "")
         figs = ("\nFigures with this note: " + ", ".join(f"[Figure {i}]" for i in m["image_ids"])
                 if m.get("image_ids") else "")
+        for i in m.get("matched_figures") or []:  # booklet caption only, never AI text
+            cap = (get_figure(i) or {}).get("caption")
+            figs += (f"\n[Figure {i}] matches the student's request for a figure"
+                     + (f' (booklet caption: "{cap}")' if cap else "") + ".")
         parts.append(f"### [{m['heading_path']}] (Form {m['form']}, {m['kind']}){flag}{figs}\n"
                      f"{d.page_content.strip()}")
     return "\n\n".join(parts)
@@ -140,7 +146,9 @@ keep the English term.
 should be checked with the teacher.
 8. Some notes list figures (diagrams, set-ups, graphs) as [Figure img_...]. The student \
 will see them. When one helps, refer to it with the same marker, e.g. "see [Figure \
-img_000011]". You cannot see the figures: describe only what the note text says.
+img_000011]". You cannot see the figures: describe only what the note text says. \
+If the student asks for a diagram and a figure "matches the student's request", \
+point to that figure first.
 
 NOTES:
 {context}"""
@@ -340,7 +348,9 @@ def build_chain(retriever, llms, used, shortcut=True):
 
 def ask(question, form=None, kinds=None, k=5, llms=None, topic_id=None,
         shortcut=True, dry_run=False):
-    """Returns {"answer", "sources", "model", "docs", "seconds", "refused", "top_score"}.
+    """Returns {"answer", "sources", "model", "docs", "seconds", "refused", "top_score",
+    "figures" (ids the answer cites), "matched_figures" (ids matching a request
+    for a diagram; shown first by the UI)}.
 
     llms: from get_llms() (pass it in to reuse across questions).
     dry_run: retrieve only; answer is None and no LLM is called.
@@ -360,10 +370,16 @@ def ask(question, form=None, kinds=None, k=5, llms=None, topic_id=None,
             "model": used.get("model") or ("none (not in notes)" if refused else None),
             "docs": out["docs"], "seconds": time.perf_counter() - t,
             "refused": refused, "top_score": top_score(out["docs"]),
-            "figures": figures_in(out["answer"])}
+            "figures": figures_in(out["answer"]),
+            "matched_figures": [] if refused else matched_figures(out["docs"])}
 
 
 FIGURE_RE = re.compile(r"img_\d{6}")
+
+
+def matched_figures(docs):
+    """Figure ids that match a "show me the diagram" question, best note first."""
+    return list(dict.fromkeys(i for d in docs for i in d.metadata.get("matched_figures") or []))
 
 
 def figures_in(answer):

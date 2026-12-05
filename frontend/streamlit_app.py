@@ -68,6 +68,7 @@ def ask(question, form, topic_id):
     return {
         "answer": res["answer"], "model": res["model"], "refused": res["refused"],
         "figures": res.get("figures") or [],
+        "matched_figures": [local_figure(i) for i in res.get("matched_figures") or []],
         "latency_ms": int(res["seconds"] * 1000),
         "sources": [{"chunk_id": d.metadata["chunk_id"], "form": d.metadata["form"],
                      "topic": titles.get(d.metadata.get("topic_id")),
@@ -76,6 +77,14 @@ def ask(question, form, topic_id):
                      "image_ids": d.metadata.get("image_ids") or []}
                     for d in res["docs"]],
     }
+
+
+def local_figure(image_id):
+    sys.path.insert(0, str(BASE / "scripts"))
+    from chemistry_notes import get_figure
+    f = get_figure(image_id) or {}
+    return {"image_id": image_id, "chunk_id": f.get("chunk_id"),
+            "heading": f.get("heading_path") or "", "caption": f.get("caption")}
 
 
 def get_note(chunk_id):
@@ -228,9 +237,34 @@ if "messages" not in st.session_state:
     st.session_state.messages = []
 
 
+def show_matched_figures(figs):
+    """Figures that match a request for a diagram, shown large above the sources."""
+    st.markdown("**📐 Diagram from your notes / Mchoro kutoka kwenye notes**")
+    for f in figs[:3]:
+        b = image_bytes(f["image_id"])
+        if not b:
+            continue
+        st.image(b, width="stretch")
+        where = f["heading"].split(" > ")[-1] if f.get("heading") else ""
+        caption = f.get("caption") or where
+        link = note_link(f["chunk_id"], "open the note / fungua notes") if f.get("chunk_id") else ""
+        st.markdown(f"<small>{html_escape(caption)} · {f['image_id']} · {link}</small>",
+                    unsafe_allow_html=True)
+
+
+def html_escape(text):
+    import html
+    return html.escape(text or "")
+
+
 def show_sources(msg):
-    if msg.get("figures"):  # figures the answer refers to ("see [Figure img_...]")
-        show_figures(msg["figures"])
+    matched = msg.get("matched_figures") or []
+    if matched:
+        show_matched_figures(matched)
+    shown = {f["image_id"] for f in matched[:3]}
+    cited = [i for i in msg.get("figures") or [] if i not in shown]
+    if cited:  # figures the answer refers to ("see [Figure img_...]")
+        show_figures(cited)
     sources = msg.get("sources") or []
     if not sources:
         return

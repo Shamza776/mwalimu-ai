@@ -11,6 +11,7 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1]
 CHUNKS_FILE = BASE / "data" / "processed" / "chemistry" / "chemistry_chunks.jsonl"
+IMAGES_FILE = BASE / "data" / "processed" / "chemistry" / "images.jsonl"
 
 
 @lru_cache(maxsize=1)
@@ -20,9 +21,32 @@ def _chunks():
     return chunks, {c["chunk_id"]: i for i, c in enumerate(chunks)}
 
 
+@lru_cache(maxsize=1)
+def _figures():
+    if not IMAGES_FILE.exists():
+        return {}
+    with IMAGES_FILE.open(encoding="utf-8") as f:
+        return {r["image_id"]: r for r in (json.loads(line) for line in f if line.strip())
+                if r.get("ok")}
+
+
 def reload():
-    """Forget the cached chunks (after the chunks file is rebuilt)."""
+    """Forget the cached chunks and figures (after the files are rebuilt)."""
     _chunks.cache_clear()
+    _figures.cache_clear()
+
+
+def get_figure(image_id):
+    """Figure info for display, or None: image_id, chunk_id, heading_path,
+    caption (the booklet's own caption line, or None). The AI description is
+    left out on purpose: it is for search only."""
+    r = _figures().get(image_id)
+    if r is None:
+        return None
+    caption = " ".join((r.get("caption_line") or "").split()) or None
+    return {"image_id": image_id, "chunk_id": r.get("chunk_id"),
+            "heading_path": r.get("heading_path") or "",
+            "caption": caption[:200] if caption else None}
 
 
 def get_note(chunk_id):

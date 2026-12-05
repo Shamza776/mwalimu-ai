@@ -30,7 +30,7 @@ sys.path.insert(0, str(BASE / "scripts"))
 
 import rag_tutor  # noqa: E402
 import search_chemistry  # noqa: E402
-from chemistry_notes import get_note  # noqa: E402
+from chemistry_notes import get_figure, get_note  # noqa: E402
 from chemistry_topics import load_topics, topic_titles  # noqa: E402
 
 STATE = {}
@@ -79,6 +79,14 @@ class Source(BaseModel):
     image_ids: List[str] = []
 
 
+class MatchedFigure(BaseModel):
+    image_id: str
+    chunk_id: Optional[str] = None
+    heading: str = ""
+    caption: Optional[str] = None  # the booklet's own caption line
+    url: str
+
+
 class AskResponse(BaseModel):
     answer: str
     sources: List[Source]
@@ -88,6 +96,8 @@ class AskResponse(BaseModel):
     top_score: Optional[float] = None
     context: Optional[str] = None
     figures: List[str] = []  # figure ids the answer refers to
+    # figures matching a request for a diagram ("show me the set-up..."), best first
+    matched_figures: List[MatchedFigure] = []
 
 
 @app.get("/health")
@@ -142,6 +152,13 @@ def image(image_id: str):
     return FileResponse(path, media_type="image/png")
 
 
+def matched_figure(image_id):
+    f = get_figure(image_id) or {}
+    return MatchedFigure(image_id=image_id, chunk_id=f.get("chunk_id"),
+                         heading=f.get("heading_path") or "", caption=f.get("caption"),
+                         url=f"/images/{image_id}.png")
+
+
 @app.post("/ask", response_model=AskResponse)
 def ask(req: AskRequest):
     t = time.perf_counter()
@@ -160,4 +177,5 @@ def ask(req: AskRequest):
                        latency_ms=int((time.perf_counter() - t) * 1000),
                        refused=res["refused"], top_score=res["top_score"],
                        figures=res["figures"],
+                       matched_figures=[matched_figure(i) for i in res.get("matched_figures", [])],
                        context=rag_tutor.format_docs(res["docs"]) if req.show_context else None)
