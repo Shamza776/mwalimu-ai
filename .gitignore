@@ -24,3 +24,6 @@ storage/keyword/
 # Other
 .ipynb_checkpoints/
 .DS_Store
+
+# Server logs
+logs/
