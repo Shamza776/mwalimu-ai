@@ -12,8 +12,11 @@ Writes back to images.jsonl: caption (the text indexed for search),
 caption_line, caption_source (caption_before / caption_after / nearby_text /
 labels_only), heading_path, and, when describe_figures.py has described the
 figure, ai_description / ai_model / ai_date / ai_generated, and likely_blank
-(the description says the picture is empty: a crop that missed the drawing). Re-run after
-extract_docx_images.py or describe_figures.py; it is idempotent.
+(the description says the picture is empty: a crop that missed the drawing),
+and hidden / review_verdict from the visual review (figure_review.jsonl): a
+figure whose verdict (after fixes) is blank, bad_crop, duplicate or
+not_a_figure is hidden from the figure index and the note view. Re-run after
+extract_docx_images.py, describe_figures.py or a review change; it is idempotent.
 
 Usage:
     python scripts/figure_captions.py
@@ -30,6 +33,8 @@ IMAGES_FILE = DATA / "images.jsonl"
 BLOCKS_FILE = DATA / "chemistry_blocks.jsonl"
 CHUNKS_FILE = DATA / "chemistry_chunks.jsonl"
 DESCRIPTIONS_FILE = DATA / "figure_descriptions.jsonl"
+REVIEW_FILE = DATA / "figure_review.jsonl"
+HIDE_VERDICTS = {"blank", "bad_crop", "duplicate", "not_a_figure"}
 
 CAPTION_RE = re.compile(
     r"\b(diagrams?|fig(?:ure)?\.?|graphs?|sketch|chart|curves?|set[- ]?up|apparatus|"
@@ -74,6 +79,8 @@ def main():
     by_chunk = {c["chunk_id"]: c for c in chunks}
     block_chunk = {num(b): c["chunk_id"] for c in chunks for b in c["source_block_ids"]}
     descriptions = {r["image_id"]: r for r in load_jsonl(DESCRIPTIONS_FILE)}
+    review = {r["image_id"]: r.get("verdict_after") or r["verdict"]
+              for r in load_jsonl(REVIEW_FILE)}
 
     def text(i):
         b = blocks.get(f"block_{i:06d}") or {}
@@ -121,8 +128,14 @@ def main():
             r.update(ai_description=d["ai_description"], ai_model=d["model"],
                      ai_date=d["date"], ai_generated=True)
             stats["ai_description"] += 1
+        else:
+            for k in ("ai_description", "ai_model", "ai_date", "ai_generated"):
+                r.pop(k, None)
         r["likely_blank"] = bool(d and BLANK_RE.search(d["ai_description"]))
         stats["likely_blank"] += r["likely_blank"]
+        r["review_verdict"] = review.get(r["image_id"])
+        r["hidden"] = r["review_verdict"] in HIDE_VERDICTS
+        stats["hidden"] += r["hidden"]
         stats[source] += 1
         stats["with_labels"] += bool(lab)
 

@@ -30,6 +30,11 @@ def _figures():
                 if r.get("ok")}
 
 
+def _hidden(image_id):
+    r = _figures().get(image_id) or {}
+    return bool(r.get("likely_blank") or r.get("hidden"))
+
+
 def reload():
     """Forget the cached chunks and figures (after the files are rebuilt)."""
     _chunks.cache_clear()
@@ -39,9 +44,9 @@ def reload():
 def get_figure(image_id):
     """Figure info for display, or None: image_id, chunk_id, heading_path,
     caption (the booklet's own caption line, or None). The AI description is
-    left out on purpose: it is for search only."""
+    left out on purpose: it is for search only. Hidden figures give None."""
     r = _figures().get(image_id)
-    if r is None:
+    if r is None or _hidden(image_id):
         return None
     caption = " ".join((r.get("caption_line") or "").split()) or None
     return {"image_id": image_id, "chunk_id": r.get("chunk_id"),
@@ -53,7 +58,8 @@ def get_note(chunk_id):
     """Full note as a dict, or None if the id is unknown.
 
     prev/next follow the booklet order and stay inside the same form.
-    image_ids leaves out figures marked likely_blank (empty crops).
+    image_ids leaves out figures marked likely_blank (empty crops) or hidden
+    (visual review: blank, bad crop, duplicate, not a figure).
     """
     chunks, index = _chunks()
     i = index.get(chunk_id)
@@ -78,7 +84,7 @@ def get_note(chunk_id):
         "text": c["text"],
         "has_low_confidence_answer": bool(c.get("has_low_confidence_answer")),
         "image_ids": [i for i in c.get("image_ids") or []
-                      if not (_figures().get(i) or {}).get("likely_blank")],
+                      if not _hidden(i)],
         "prev_chunk_id": neighbour(i - 1),
         "next_chunk_id": neighbour(i + 1),
     }

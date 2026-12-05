@@ -130,15 +130,26 @@ def get_figure_bm25():
     return _figure_bm25 or None
 
 
+def hidden_figures():
+    """Ids of figures indexed for their booklet caption only (blank, clipped or
+    duplicate pictures, visual review): they can lift their note in search but
+    are never shown as a matched figure."""
+    bm = get_figure_bm25()
+    if bm is None:
+        return set()
+    return {fid for fid, m in zip(bm.ids, bm.meta) if m.get("shown") is False}
+
+
 def wants_figure(query):
     return bool(FIGURE_INTENT_RE.search(query or ""))
 
 
 def figure_ranked(query, form=None, topic_id=None, kinds=None, query_embedding=None,
-                  n=FIGURE_CANDIDATES):
+                  n=FIGURE_CANDIDATES, include_hidden=False):
     """Figures for the query, best first: [(image_id, chunk_id, rrf, cosine)].
 
     RRF of figure dense and figure BM25; empty if the index is missing.
+    Hidden figures (hidden_figures()) are left out unless include_hidden.
     """
     col = get_figure_collection()
     if col is None:
@@ -164,7 +175,9 @@ def figure_ranked(query, form=None, topic_id=None, kinds=None, query_embedding=N
             for fid, e in zip(got["ids"], got["embeddings"]):
                 cosine[fid] = float(sum(a * b for a, b in zip(embedding, e)))
     fused = rrf([dense, keyword], (1.0, 1.0)) if keyword else dense
-    return [(fid, chunk_of[fid], s, cosine.get(fid)) for fid, s in fused if fid in chunk_of]
+    hidden = set() if include_hidden else hidden_figures()
+    return [(fid, chunk_of[fid], s, cosine.get(fid)) for fid, s in fused
+            if fid in chunk_of and fid not in hidden]
 
 
 def build_where(form=None, topic_id=None, kinds=None):
@@ -237,7 +250,8 @@ def search(query, form=None, topic_id=None, kinds=None, k=5, query_embedding=Non
         if figures and intent:
             if query_embedding is None:
                 query_embedding = encode_queries([query])[0]
-            fig_hits = figure_ranked(query, form, topic_id, kinds, query_embedding)
+            fig_hits = figure_ranked(query, form, topic_id, kinds, query_embedding,
+                                     include_hidden=True)
             if fig_hits and figure_weight:
                 by_chunk = list(dict.fromkeys(cid for _, cid, _, _ in fig_hits))
                 lists = [dense, keyword, [(cid, 0) for cid in by_chunk]]
@@ -248,6 +262,9 @@ def search(query, form=None, topic_id=None, kinds=None, k=5, query_embedding=Non
     ranked = ranked[:k]
     if not ranked:
         return []
+    # hidden figures lift their note (above) but are never shown
+    hidden = hidden_figures() if fig_hits else set()
+    fig_hits = [f for f in fig_hits if f[0] not in hidden]
     best_fig = max((cos or 0 for _, _, _, cos in fig_hits), default=0)
     fig_floor = max(FIGURE_MIN_SCORE, best_fig - FIGURE_MARGIN)
 

@@ -10,6 +10,11 @@ and tables), and collects each run of consecutive visual-only paragraphs
   * EMF pictures and drawn diagrams (Word shapes, arrows, text boxes) ->
     cropped from the PDF with pymupdf, between the text of the block before
     and the block after the figure
+  * MEDIA_FIGURES: figures whose PDF crop came out blank or clipped (the
+    drawing is missing from the PDF) but whose real pictures are in the DOCX
+    (found by the visual review, figure_review.jsonl) -> rebuilt from the
+    DOCX pictures: raster pictures are joined side by side (or stacked), EMF
+    pictures are converted with LibreOffice and trimmed to the drawing
 
 Ids are stable in document order: img_000001, img_000002, ...
 Outputs (all under data/, not in git):
@@ -21,9 +26,14 @@ re-running chunk_chemistry.py.
 
 Resumable: figures whose PNG already exists are not rendered again.
 
+FIGURE_LINK_OVERRIDES puts a figure with a note other than its neighbouring
+blocks give (wrong or missing links found by the visual review).
+
 Usage:
     python scripts/extract_docx_images.py            # extract + link
     python scripts/extract_docx_images.py --link     # only (re)link chunks
+    python scripts/extract_docx_images.py --recrop img_000011,img_000015
+        # re-render only these figures (MEDIA_FIGURES rule), then link
 """
 
 import argparse
@@ -48,6 +58,33 @@ MAX_WIDTH = 1200     # px; larger pictures are scaled down
 CROP_DPI = 150
 MIN_CROP_HEIGHT = 40  # pt; smaller gaps are not a figure
 MAX_CROP_HEIGHT = 520  # pt; cap so a missed anchor does not grab a whole page
+
+# Figures rebuilt from their DOCX pictures (layout: "row" side by side,
+# "column" stacked). Their PDF crop is blank or clipped because the drawing is
+# missing from the PDF; the pictures were checked by eye. Figures whose
+# pictures need the Word shapes drawn over them to be right (e.g. img_000205,
+# img_000206: a Zn/Cu cell template relabelled with shapes) are not here.
+MEDIA_FIGURES = {
+    "img_000011": "row",     # sublimation, methods 1 and 2
+    "img_000015": "row",     # candle burning in a gas jar of air
+    "img_000059": "row",     # the periodic table
+    "img_000061": "row",     # laboratory preparation of dry carbon(IV) oxide
+    "img_000066": "row",     # EMF: detailed Solvay process flow diagram
+    "img_000121": "column",  # Haber process flow charts
+    "img_000126": "row",     # rhombic and monoclinic sulphur crystal shapes
+    "img_000172": "row",     # EMF: temperature against time sketch
+    "img_000175": "row",     # EMF: neutralisation temperature graph
+    "img_000178": "column",  # EMF: rate results table and 1/t graph
+    "img_000187": "row",     # EMF: flowing mercury-cathode cell
+    "img_000239": "row",     # energy level diagrams, exothermic and endothermic
+}
+# image_id -> chunk_id, used instead of the neighbouring-block link
+FIGURE_LINK_OVERRIDES = {
+    "img_000029": "chem_f1_block_001165",  # steam over heated metal, method 2
+    "img_000192": "chem_f4_block_013357",  # blast furnace -> its chemical process note
+    "img_000211": "chem_f2_block_001655",  # electrolysis of molten binary salts cell
+}
+EMF_DPI = 200
 
 NS = {
     "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
@@ -131,10 +168,10 @@ def walk_docx():
 class PdfLocator:
     """Find a block's text in the PDF (searching forward) and crop between blocks."""
 
-    def __init__(self, blocks_by_id):
+    def __init__(self, blocks_by_id, pdf=PDF):
         import pymupdf
         self.pymupdf = pymupdf
-        self.doc = pymupdf.open(PDF)
+        self.doc = pymupdf.open(pdf)
         self.pages = [squash(p.get_text("text")) for p in self.doc]
         self.blocks = blocks_by_id
         self.cursor = 0
@@ -237,6 +274,91 @@ def save_picture(zf, target, out_path):
         return im.width, im.height
 
 
+def _emf_to_image(data, workdir):
+    """EMF/WMF bytes -> PIL image trimmed to the drawing (LibreOffice + pymupdf)."""
+    import subprocess
+    import tempfile
+    import pymupdf
+    from PIL import Image
+    with tempfile.TemporaryDirectory(dir=workdir) as tmp:
+        tmp = Path(tmp)
+        (tmp / "in.emf").write_bytes(data)
+        subprocess.run(["soffice", "--headless", "--norestore",
+                        f"-env:UserInstallation=file://{tmp}/profile",
+                        "--convert-to", "pdf", "--outdir", str(tmp), str(tmp / "in.emf")],
+                       check=True, capture_output=True, timeout=180)
+        with pymupdf.open(tmp / "in.pdf") as doc:
+            pix = doc[0].get_pixmap(dpi=EMF_DPI)
+            im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+    return _trim(im)
+
+
+def _trim(im, pad=12):
+    import numpy as np
+    a = np.asarray(im.convert("L"))
+    ys, xs = np.where(a < 245)
+    if not len(xs):
+        return im
+    return im.crop((max(xs.min() - pad, 0), max(ys.min() - pad, 0),
+                    min(xs.max() + pad, im.width), min(ys.max() + pad, im.height)))
+
+
+def render_media(zf, targets, out_path, layout="row"):
+    """Build one figure from its DOCX pictures (raster and EMF), joined in a row or column."""
+    import posixpath
+    from PIL import Image
+    parts = []
+    for target in targets:
+        name = posixpath.normpath(posixpath.join("word", target))
+        data = zf.read(name)
+        if name.lower().endswith((".emf", ".wmf")):
+            parts.append(_emf_to_image(data, out_path.parent))
+        else:
+            with Image.open(io.BytesIO(data)) as im:
+                parts.append(im.convert("RGB"))
+    gap = 20
+    if layout == "row":
+        h = min(p.height for p in parts)
+        parts = [p.resize((round(p.width * h / p.height), h)) for p in parts]
+        canvas = Image.new("RGB", (sum(p.width for p in parts) + gap * (len(parts) - 1), h), "white")
+        x = 0
+        for p in parts:
+            canvas.paste(p, (x, 0))
+            x += p.width + gap
+    else:
+        w = min(p.width for p in parts)
+        parts = [p.resize((w, round(p.height * w / p.width))) for p in parts]
+        canvas = Image.new("RGB", (w, sum(p.height for p in parts) + gap * (len(parts) - 1)), "white")
+        y = 0
+        for p in parts:
+            canvas.paste(p, (0, y))
+            y += p.height + gap
+    if canvas.width > MAX_WIDTH:
+        canvas = canvas.resize((MAX_WIDTH, round(canvas.height * MAX_WIDTH / canvas.width)))
+    canvas.save(out_path, "PNG", optimize=True)
+    return canvas.width, canvas.height
+
+
+def recrop(ids):
+    """Re-render only the given figures from their DOCX pictures; other records are untouched."""
+    records = load_jsonl(IMAGES_FILE)
+    by_id = {r["image_id"]: r for r in records}
+    unknown = [i for i in ids if i not in MEDIA_FIGURES or i not in by_id]
+    if unknown:
+        raise SystemExit(f"Not in MEDIA_FIGURES or images.jsonl: {unknown}")
+    with zipfile.ZipFile(DOCX) as zf:
+        for i in ids:
+            r = by_id[i]
+            w, h = render_media(zf, r["docx_media"], IMAGES_DIR / f"{i}.png", MEDIA_FIGURES[i])
+            r.update(source="docx_media_render", media_layout=MEDIA_FIGURES[i], ok=True)
+            r.pop("pdf", None)
+            r.pop("error", None)
+            print(f"  {i}: {len(r['docx_media'])} picture(s) -> {w}x{h}")
+    with IMAGES_FILE.open("w", encoding="utf-8") as f:
+        for r in records:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
 def extract():
     blocks = {b["block_id"]: b for b in load_jsonl(BLOCKS) if b.get("block_id")}
     figures, n_blocks = walk_docx()
@@ -256,7 +378,15 @@ def extract():
                    "label_text": " | ".join(fig["labels"])[:500]}
             simple = (len(fig["pictures"]) == 1 and not fig["shapes"]
                       and fig["pictures"][0].lower().endswith((".png", ".jpg", ".jpeg")))
-            if simple:
+            if image_id in MEDIA_FIGURES:
+                rec["source"] = "docx_media_render"
+                rec["media_layout"] = MEDIA_FIGURES[image_id]
+                if not out.exists():
+                    try:
+                        render_media(zf, fig["pictures"], out, MEDIA_FIGURES[image_id])
+                    except Exception as e:  # noqa: BLE001
+                        rec["error"] = f"{type(e).__name__}"
+            elif simple:
                 rec["source"] = "docx_media"
                 if not out.exists():
                     try:
@@ -299,7 +429,13 @@ def link():
     block_chunk = {b: i for i, c in enumerate(chunks) for b in c["source_block_ids"]}
     linked = {i: [] for i in range(len(chunks))}
     unlinked = 0
+    chunk_index = {c["chunk_id"]: i for i, c in enumerate(chunks)}
     for r in records:
+        override = FIGURE_LINK_OVERRIDES.get(r["image_id"])
+        if override in chunk_index:
+            linked[chunk_index[override]].append(r["image_id"])
+            r["chunk_id"] = override
+            continue
         # the block the figure sits in, else the block before it, else after it
         for bid in (r.get("text_block_id"), r["prev_block_id"], r["next_block_id"]):
             if bid in block_chunk:
@@ -327,8 +463,11 @@ def link():
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--link", action="store_true", help="only link images.jsonl to chunks")
+    parser.add_argument("--recrop", help="comma-separated image ids to re-render (MEDIA_FIGURES)")
     args = parser.parse_args()
-    if not args.link:
+    if args.recrop:
+        recrop([i.strip() for i in args.recrop.split(",") if i.strip()])
+    elif not args.link:
         extract()
     link()
 
