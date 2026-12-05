@@ -126,6 +126,9 @@ not about chemistry are also not in the notes.
 Kenyan examples only where they help and do not change the chemistry.
 4. Reply in the student's language: English -> English; Kiswahili -> Kiswahili; \
 Sheng or mixed English-Kiswahili -> simple mixed English-Kiswahili.
+   Use standard KCSE Kiswahili chemistry terms; students may write Sheng or mixed \
+language, and replying in the same register is fine; if unsure of a Kiswahili term, \
+keep the English term.
 5. Copy chemical formulas, equations, units and numbers exactly as in the notes.
 6. Cite the notes you used as [heading path] after the sentences they support.
 7. If a note is marked LOW CONFIDENCE, treat its answer with caution and say it \
@@ -149,6 +152,10 @@ DEFAULT_FREE_MODELS = [
     "nvidia/nemotron-3-ultra-550b-a55b:free",  # large general model
     "openrouter/free",                         # OpenRouter's free-model router
 ]
+# Tried only after the Gemini models (override: OPENROUTER_AFTER_GEMINI="a,b").
+# nemotron gave wrong Kiswahili terms in the 2026-12-04 eval ("kuchoma" for
+# melting, "changamoto" for compound), so it moved behind Gemini.
+OPENROUTER_AFTER_GEMINI = ["nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free"]
 
 
 def openrouter_models(key):
@@ -215,7 +222,11 @@ def _gemini():
 
 
 def get_llms():
-    """[(name, chat_model)]: the OpenRouter free models in order, then Gemini."""
+    """[(name, chat_model)] in fallback order.
+
+    Default: particle-1 -> gemma -> Gemini models -> nemotron -> openrouter/free
+    (OpenRouter models listed in OPENROUTER_AFTER_GEMINI go after Gemini).
+    """
     load_dotenv(BASE / ".env")
     llms = []
     for make in (_openrouter, _gemini):
@@ -229,6 +240,12 @@ def get_llms():
             continue
         if got:
             llms.extend(got if isinstance(got, list) else [got])
+    late_ids = [m.strip() for m in (os.getenv("OPENROUTER_AFTER_GEMINI") or "").split(",")
+                if m.strip()] or OPENROUTER_AFTER_GEMINI
+    late = {f"openrouter:{m}" for m in late_ids}
+    llms = ([x for x in llms if x[0].startswith("openrouter:") and x[0] not in late]
+            + [x for x in llms if x[0].startswith("gemini:")]
+            + [x for x in llms if x[0] in late])
     if not llms:
         raise SystemExit("No LLM available: set OPENROUTER_API_KEY or GEMINI_API_KEY in .env "
                          "and install langchain-openai / langchain-google-genai")
