@@ -2,6 +2,7 @@
 
     GET  /health   -> status, chunk count, model names
     GET  /topics   -> forms 1-4 with their topics (topic_id + title)
+    GET  /notes/{chunk_id} -> the full source note, breadcrumb, prev/next ids
     POST /ask      -> {question, form?, topic_id?, show_context?}
                       returns {answer, sources[], model, latency_ms, refused, context?}
 
@@ -26,6 +27,7 @@ sys.path.insert(0, str(BASE / "scripts"))
 
 import rag_tutor  # noqa: E402
 import search_chemistry  # noqa: E402
+from chemistry_notes import get_note  # noqa: E402
 from chemistry_topics import load_topics, topic_titles  # noqa: E402
 
 STATE = {}
@@ -96,6 +98,30 @@ def health():
 @app.get("/topics")
 def topics():
     return STATE["topics"]
+
+
+class Note(BaseModel):
+    chunk_id: str
+    form: Optional[int]
+    kind: Optional[str]
+    heading_path: str
+    breadcrumb: List[str]
+    topic: Optional[str]
+    subtopic: Optional[str]
+    section: Optional[str]
+    text: str
+    has_low_confidence_answer: bool = False
+    image_ids: List[str] = []
+    prev_chunk_id: Optional[str]
+    next_chunk_id: Optional[str]
+
+
+@app.get("/notes/{chunk_id}", response_model=Note)
+def note(chunk_id: str):
+    found = get_note(chunk_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"no note {chunk_id!r}")
+    return found
 
 
 @app.post("/ask", response_model=AskResponse)

@@ -76,6 +76,70 @@ def ask(question, form, topic_id):
     }
 
 
+def get_note(chunk_id):
+    """Full source note (dict) or None, via the API or the local chunks file."""
+    if API_URL:
+        import requests
+        r = requests.get(f"{API_URL}/notes/{chunk_id}", timeout=30)
+        return r.json() if r.status_code == 200 else None
+    sys.path.insert(0, str(BASE / "scripts"))
+    from chemistry_notes import get_note as local_get_note
+    return local_get_note(chunk_id)
+
+
+def note_link(chunk_id, label):
+    """HTML link that opens the note view in a new tab (the chat stays open)."""
+    import html
+    return (f'<a href="?note={html.escape(chunk_id)}" target="_blank" '
+            f'rel="noopener">{html.escape(label)}</a>')
+
+
+def note_markdown(text):
+    """Chunk text -> markdown: table rows get a header separator, other lines
+    become separate paragraphs, and a leading # is escaped."""
+    out, in_table = [], False
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("|") and line.endswith("|"):
+            if not in_table:
+                out.append("")
+                out.append(line)
+                out.append("|" + "---|" * max(line.count("|") - 1, 1))
+                in_table = True
+            else:
+                out.append(line)
+            continue
+        if in_table:
+            out.append("")
+            in_table = False
+        out.append(("\\" + line if line.startswith("#") else line) + "\n")
+    return "\n".join(out)
+
+
+def show_note_view(chunk_id):
+    note = get_note(chunk_id)
+    st.markdown('<a href="./" target="_self">← Back to chat / Rudi kwenye mazungumzo</a>',
+                unsafe_allow_html=True)
+    if not note:
+        st.error(f"Note not found: {chunk_id}")
+        return
+    st.caption(" › ".join(note["breadcrumb"]))
+    st.subheader(note["breadcrumb"][-1])
+    st.caption(f"Form {note['form']} · {note['kind']} · {note['chunk_id']}")
+    if note.get("has_low_confidence_answer"):
+        st.warning("An answer in this note was matched with low confidence; check it "
+                   "with your teacher.")
+    st.markdown(note_markdown(note["text"]))
+    cols = st.columns(2)
+    if note.get("prev_chunk_id"):
+        cols[0].markdown(f'<a href="?note={note["prev_chunk_id"]}" target="_self">'
+                         f'← Previous note</a>', unsafe_allow_html=True)
+    if note.get("next_chunk_id"):
+        cols[1].markdown(f'<div style="text-align:right"><a href="?note='
+                         f'{note["next_chunk_id"]}" target="_self">Next note →</a></div>',
+                         unsafe_allow_html=True)
+
+
 def friendly_error(e):
     text = str(e)
     if "429" in text or "rate" in text.lower() or "busy" in text.lower():
@@ -84,6 +148,12 @@ def friendly_error(e):
                 "dakika moja kisha uulize tena.")
     return f"Sorry, something went wrong: {type(e).__name__}. Please try again."
 
+
+# --- Note view (opened from a source link: ?note=<chunk_id>) -----------------
+
+if st.query_params.get("note"):
+    show_note_view(st.query_params["note"])
+    st.stop()
 
 # --- Sidebar -----------------------------------------------------------------
 
@@ -139,10 +209,13 @@ def show_sources(msg):
     with st.expander(f"Sources / Vyanzo ({len(sources)})"
                      + (f" · {msg['model']} · {msg['latency_ms'] / 1000:.1f}s"
                         if msg.get("model") else "")):
+        st.caption("Click a source to read the full note (opens a new tab). / "
+                   "Bofya chanzo kusoma notes kamili.")
         for s in sources:
             flag = " ⚠️ low-confidence answer" if s.get("low_confidence_answer") else ""
-            st.markdown(f"- **{s['heading']}**  \n  Form {s['form']} · "
-                        f"{(s.get('topic') or '-').title()} · score {s['score']:.3f}{flag}")
+            st.markdown(f"- <b>{note_link(s['chunk_id'], s['heading'])}</b><br>"
+                        f"Form {s['form']} · {(s.get('topic') or '-').title()} · "
+                        f"score {s['score']:.3f}{flag}", unsafe_allow_html=True)
 
 
 for msg in st.session_state.messages:
