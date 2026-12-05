@@ -26,6 +26,7 @@ Needs: langchain-core, langchain-openai and/or langchain-google-genai.
 
 import argparse
 import os
+import re
 import sys
 import time
 from operator import itemgetter
@@ -47,6 +48,7 @@ from langchain_core.retrievers import BaseRetriever
 from langchain_core.runnables import RunnableBranch, RunnableLambda, RunnablePassthrough
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from chemistry_notes import get_note  # noqa: E402
 from search_chemistry import search  # noqa: E402
 
 BASE = Path(__file__).resolve().parents[1]
@@ -92,6 +94,7 @@ class ChemistryRetriever(BaseRetriever):
                     "topic_id": h["topic_id"],
                     "score": h["score"],
                     "dense_top_score": h["dense_top_score"],
+                    "image_ids": (get_note(h["chunk_id"]) or {}).get("image_ids") or [],
                 },
             )
             for h in hits
@@ -107,7 +110,9 @@ def format_docs(docs):
         flag = ("\nNOTE: an answer in this note is marked LOW CONFIDENCE "
                 "(may be incomplete or wrongly matched) - use it with caution."
                 if m.get("has_low_confidence_answer") else "")
-        parts.append(f"### [{m['heading_path']}] (Form {m['form']}, {m['kind']}){flag}\n"
+        figs = ("\nFigures with this note: " + ", ".join(f"[Figure {i}]" for i in m["image_ids"])
+                if m.get("image_ids") else "")
+        parts.append(f"### [{m['heading_path']}] (Form {m['form']}, {m['kind']}){flag}{figs}\n"
                      f"{d.page_content.strip()}")
     return "\n\n".join(parts)
 
@@ -133,6 +138,9 @@ keep the English term.
 6. Cite the notes you used as [heading path] after the sentences they support.
 7. If a note is marked LOW CONFIDENCE, treat its answer with caution and say it \
 should be checked with the teacher.
+8. Some notes list figures (diagrams, set-ups, graphs) as [Figure img_...]. The student \
+will see them. When one helps, refer to it with the same marker, e.g. "see [Figure \
+img_000011]". You cannot see the figures: describe only what the note text says.
 
 NOTES:
 {context}"""
@@ -351,7 +359,16 @@ def ask(question, form=None, kinds=None, k=5, llms=None, topic_id=None,
     return {"answer": out["answer"], "sources": sources,
             "model": used.get("model") or ("none (not in notes)" if refused else None),
             "docs": out["docs"], "seconds": time.perf_counter() - t,
-            "refused": refused, "top_score": top_score(out["docs"])}
+            "refused": refused, "top_score": top_score(out["docs"]),
+            "figures": figures_in(out["answer"])}
+
+
+FIGURE_RE = re.compile(r"img_\d{6}")
+
+
+def figures_in(answer):
+    """Figure ids the answer refers to, in order, without repeats."""
+    return list(dict.fromkeys(FIGURE_RE.findall(answer or "")))
 
 
 def main():

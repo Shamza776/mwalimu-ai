@@ -67,11 +67,13 @@ def ask(question, form, topic_id):
     res = rag_tutor.ask(question, form=form, topic_id=topic_id, llms=llms)
     return {
         "answer": res["answer"], "model": res["model"], "refused": res["refused"],
+        "figures": res.get("figures") or [],
         "latency_ms": int(res["seconds"] * 1000),
         "sources": [{"chunk_id": d.metadata["chunk_id"], "form": d.metadata["form"],
                      "topic": titles.get(d.metadata.get("topic_id")),
                      "heading": d.metadata["heading_path"], "score": d.metadata["score"],
-                     "low_confidence_answer": d.metadata["has_low_confidence_answer"]}
+                     "low_confidence_answer": d.metadata["has_low_confidence_answer"],
+                     "image_ids": d.metadata.get("image_ids") or []}
                     for d in res["docs"]],
     }
 
@@ -85,6 +87,27 @@ def get_note(chunk_id):
     sys.path.insert(0, str(BASE / "scripts"))
     from chemistry_notes import get_note as local_get_note
     return local_get_note(chunk_id)
+
+
+@st.cache_data(show_spinner=False, max_entries=500)
+def image_bytes(image_id):
+    """PNG bytes of a booklet figure, or None."""
+    if API_URL:
+        import requests
+        r = requests.get(f"{API_URL}/images/{image_id}.png", timeout=30)
+        return r.content if r.status_code == 200 else None
+    path = BASE / "data" / "processed" / "chemistry" / "images" / f"{image_id}.png"
+    return path.read_bytes() if path.exists() else None
+
+
+def show_figures(image_ids, width=None, caption_prefix="Figure"):
+    shown = [(i, image_bytes(i)) for i in image_ids]
+    shown = [(i, b) for i, b in shown if b]
+    if not shown:
+        return
+    cols = st.columns(min(len(shown), 3))
+    for k, (i, b) in enumerate(shown):
+        cols[k % len(cols)].image(b, caption=f"{caption_prefix} {i}", width=width or "stretch")
 
 
 def note_link(chunk_id, label):
@@ -130,6 +153,9 @@ def show_note_view(chunk_id):
         st.warning("An answer in this note was matched with low confidence; check it "
                    "with your teacher.")
     st.markdown(note_markdown(note["text"]))
+    if note.get("image_ids"):
+        st.markdown("**Figures from this note / Michoro ya notes hii**")
+        show_figures(note["image_ids"])
     cols = st.columns(2)
     if note.get("prev_chunk_id"):
         cols[0].markdown(f'<a href="?note={note["prev_chunk_id"]}" target="_self">'
@@ -203,6 +229,8 @@ if "messages" not in st.session_state:
 
 
 def show_sources(msg):
+    if msg.get("figures"):  # figures the answer refers to ("see [Figure img_...]")
+        show_figures(msg["figures"])
     sources = msg.get("sources") or []
     if not sources:
         return
@@ -216,6 +244,8 @@ def show_sources(msg):
             st.markdown(f"- <b>{note_link(s['chunk_id'], s['heading'])}</b><br>"
                         f"Form {s['form']} · {(s.get('topic') or '-').title()} · "
                         f"score {s['score']:.3f}{flag}", unsafe_allow_html=True)
+            if s.get("image_ids"):
+                show_figures(s["image_ids"][:3], width=160)
 
 
 for msg in st.session_state.messages:

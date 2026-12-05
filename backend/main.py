@@ -2,7 +2,8 @@
 
     GET  /health   -> status, chunk count, model names
     GET  /topics   -> forms 1-4 with their topics (topic_id + title)
-    GET  /notes/{chunk_id} -> the full source note, breadcrumb, prev/next ids
+    GET  /notes/{chunk_id} -> the full source note, breadcrumb, prev/next ids, image ids
+    GET  /images/{image_id}.png -> a figure (diagram / set-up / graph) from the booklet
     POST /ask      -> {question, form?, topic_id?, show_context?}
                       returns {answer, sources[], model, latency_ms, refused, context?}
 
@@ -12,6 +13,7 @@ loaded once at startup and reused. Run from the project root:
     .venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8000
 """
 
+import re
 import sys
 import time
 from contextlib import asynccontextmanager
@@ -19,6 +21,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -73,6 +76,7 @@ class Source(BaseModel):
     heading: str
     score: float
     low_confidence_answer: bool = False
+    image_ids: List[str] = []
 
 
 class AskResponse(BaseModel):
@@ -83,6 +87,7 @@ class AskResponse(BaseModel):
     refused: bool
     top_score: Optional[float] = None
     context: Optional[str] = None
+    figures: List[str] = []  # figure ids the answer refers to
 
 
 @app.get("/health")
@@ -124,6 +129,19 @@ def note(chunk_id: str):
     return found
 
 
+IMAGES_DIR = BASE / "data" / "processed" / "chemistry" / "images"
+
+
+@app.get("/images/{image_id}.png")
+def image(image_id: str):
+    if not re.fullmatch(r"img_\d{6}", image_id):
+        raise HTTPException(status_code=404, detail="bad image id")
+    path = IMAGES_DIR / f"{image_id}.png"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail=f"no image {image_id}")
+    return FileResponse(path, media_type="image/png")
+
+
 @app.post("/ask", response_model=AskResponse)
 def ask(req: AskRequest):
     t = time.perf_counter()
@@ -135,9 +153,11 @@ def ask(req: AskRequest):
     sources = [Source(chunk_id=d.metadata["chunk_id"], form=d.metadata["form"],
                       topic=STATE["topic_titles"].get(d.metadata.get("topic_id")),
                       heading=d.metadata["heading_path"], score=d.metadata["score"],
-                      low_confidence_answer=d.metadata["has_low_confidence_answer"])
+                      low_confidence_answer=d.metadata["has_low_confidence_answer"],
+                      image_ids=d.metadata.get("image_ids") or [])
                for d in res["docs"]]
     return AskResponse(answer=res["answer"], sources=sources, model=res["model"],
                        latency_ms=int((time.perf_counter() - t) * 1000),
                        refused=res["refused"], top_score=res["top_score"],
+                       figures=res["figures"],
                        context=rag_tutor.format_docs(res["docs"]) if req.show_context else None)
