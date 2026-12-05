@@ -53,3 +53,20 @@ a deployment needs the chunks file and the indexes copied over or rebuilt.
 Free LLM tiers are rate-limited; the tutor waits and retries on HTTP 429.
 Questions that the notes clearly do not cover get a fixed English +
 Kiswahili reply without an LLM call (threshold `MWALIMU_MIN_SCORE`, default 0.42).
+
+## Figures (diagrams, set-ups, graphs)
+
+Run in this order after the notes are chunked and indexed:
+
+```bash
+.venv/bin/python scripts/extract_docx_images.py   # save/crop the booklet figures, link them to notes
+.venv/bin/python scripts/describe_figures.py      # optional: free Gemini descriptions (resumable)
+.venv/bin/python scripts/figure_captions.py       # captions + merge descriptions, flag blank crops
+.venv/bin/python scripts/build_figure_index.py    # figure Chroma collection + figure BM25
+.venv/bin/python scripts/eval_figure_search.py    # figure-seeking queries + main 80-query check
+```
+
+When a question asks for a picture ("show me the diagram…", "mchoro wa…",
+"set up ya…"), search also uses the figure index and the app shows the
+matching figure above the sources. AI descriptions are used for search only,
+never given to the tutor. `MWALIMU_FIGURE_SEARCH=0` turns figure search off.
