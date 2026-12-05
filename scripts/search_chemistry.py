@@ -12,6 +12,15 @@ From Python:
 Modes: "dense" (BGE-M3 + Chroma), "bm25" (keyword index, keyword_index.py),
 "hybrid" (weighted Reciprocal Rank Fusion of the top 50 of each).
 
+Figure search (hybrid mode, figures=True by default; MWALIMU_FIGURE_SEARCH=0
+turns it off): the figure index (build_figure_index.py: captions + AI
+descriptions of the booklet figures, dense + BM25) is searched too. When the
+question asks for a picture (FIGURE_INTENT_RE: diagram, mchoro, graph, set
+up...), the figures' notes are added to the fusion as a third ranked list
+(weight FIGURE_WEIGHT). Each hit then carries matched_figures: the ids of
+its figures that matched the question, best first. Note text and chunk ids
+are unchanged; figure text is used for ranking only.
+
 Each hit: chunk_id, score (dense: cosine similarity; bm25: BM25 score;
 hybrid: RRF score), heading_path, kind, form_level,
 has_low_confidence_answer, topic_id, dense_top_score (best dense cosine for
@@ -21,7 +30,9 @@ The model and the collection are loaded once per process. Runs offline
 """
 
 import argparse
+import json
 import os
+import re
 from pathlib import Path
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -40,9 +51,28 @@ RRF_K = 60
 DEFAULT_MODE = "hybrid"
 DEFAULT_WEIGHTS = (1.0, 1.0)
 
+FIGURE_COLLECTION = "chemistry_figures_bge_m3"
+FIGURE_BM25_FILE = BASE / "storage" / "keyword" / "chemistry_figures_bm25.json"
+FIGURE_SEARCH = os.getenv("MWALIMU_FIGURE_SEARCH", "1") != "0"
+FIGURE_WEIGHT = 0.5      # weight of the figure list in the RRF (chosen with eval_figure_search.py)
+FIGURE_CANDIDATES = 20
+# A figure counts as "matched" (shown first in the UI) when its dense cosine is
+# at least FIGURE_MIN_SCORE and within FIGURE_MARGIN of the best figure.
+FIGURE_MIN_SCORE = 0.5
+FIGURE_MARGIN = 0.1
+# Questions that ask for a picture (English, Kiswahili, Sheng). Words that
+# name a concept rather than a picture ("curve", "mkunjo", "structure") are
+# left out: "Mkunjo wa uyeyushaji unaonyesha nini?" asks about the idea.
+FIGURE_INTENT_RE = re.compile(
+    r"\b(diagrams?|figures?|fig|pictures?|images?|draw(?:ing|n)?|sketch|graphs?|charts?|"
+    r"set[- ]?ups?|apparatus|flow ?charts?|scheme|illustrat\w*|show me|"
+    r"mchoro|michoro|picha|chora|onyesha|nionyeshe|grafu|chati|vifaa|seti ?up)\b", re.I)
+
 _model = None
 _collection = None
 _bm25 = None
+_figure_collection = None
+_figure_bm25 = None
 
 
 def get_model():
@@ -72,6 +102,62 @@ def get_bm25():
         from keyword_index import BM25
         _bm25 = BM25()
     return _bm25
+
+
+def get_figure_collection():
+    """The figure collection, or None if build_figure_index.py has not run."""
+    global _figure_collection
+    if _figure_collection is None:
+        get_collection()
+        import chromadb
+        from chromadb.config import Settings
+        client = chromadb.PersistentClient(
+            path=str(CHROMA_DIR), settings=Settings(anonymized_telemetry=False))
+        try:
+            _figure_collection = client.get_collection(FIGURE_COLLECTION)
+        except Exception:  # noqa: BLE001 - not built yet
+            _figure_collection = False
+    return _figure_collection or None
+
+
+def get_figure_bm25():
+    global _figure_bm25
+    if _figure_bm25 is None:
+        get_bm25()  # puts scripts/ on sys.path
+        from keyword_index import BM25
+        _figure_bm25 = (BM25(json.loads(FIGURE_BM25_FILE.read_text(encoding="utf-8")))
+                        if FIGURE_BM25_FILE.exists() else False)
+    return _figure_bm25 or None
+
+
+def wants_figure(query):
+    return bool(FIGURE_INTENT_RE.search(query or ""))
+
+
+def figure_ranked(query, form=None, topic_id=None, kinds=None, query_embedding=None,
+                  n=FIGURE_CANDIDATES):
+    """Figures for the query, best first: [(image_id, chunk_id, rrf, cosine)].
+
+    RRF of figure dense and figure BM25; empty if the index is missing.
+    """
+    col = get_figure_collection()
+    if col is None:
+        return []
+    embedding = query_embedding if query_embedding is not None else encode_queries([query])[0]
+    res = col.query(query_embeddings=[embedding], n_results=min(n, col.count()),
+                    where=build_where(form, topic_id, kinds),
+                    include=["distances", "metadatas"])
+    chunk_of = {fid: m["chunk_id"] for fid, m in zip(res["ids"][0], res["metadatas"][0])}
+    cosine = {fid: 1 - d for fid, d in zip(res["ids"][0], res["distances"][0])}
+    dense = list(cosine.items())
+    keyword = []
+    bm = get_figure_bm25()
+    if bm is not None:
+        keyword = bm.search(query, form=form, topic_id=topic_id, kinds=kinds, k=n)
+        for i, fid in enumerate(bm.ids):
+            chunk_of.setdefault(fid, bm.meta[i]["chunk_id"])
+    fused = rrf([dense, keyword], (1.0, 1.0)) if keyword else dense
+    return [(fid, chunk_of[fid], s, cosine.get(fid)) for fid, s in fused if fid in chunk_of]
 
 
 def build_where(form=None, topic_id=None, kinds=None):
@@ -116,13 +202,20 @@ def rrf(rankings, weights, k=RRF_K):
 
 
 def search(query, form=None, topic_id=None, kinds=None, k=5, query_embedding=None,
-           mode=None, weights=None):
+           mode=None, weights=None, figures=None, figure_weight=None, figure_intent=None):
     """mode: "dense" (BGE-M3 + Chroma), "bm25" (keywords) or "hybrid" (RRF of both).
 
     Hybrid falls back to dense if BM25 finds nothing (e.g. no known words).
+    figures (hybrid only; default FIGURE_SEARCH): also search the figure index;
+    its notes join the fusion when the query asks for a picture
+    (figure_intent=None means "detect with FIGURE_INTENT_RE", True/False forces it).
     """
     mode = mode or DEFAULT_MODE
     weights = weights or DEFAULT_WEIGHTS
+    figures = FIGURE_SEARCH if figures is None else figures
+    figure_weight = FIGURE_WEIGHT if figure_weight is None else figure_weight
+    intent = wants_figure(query) if figure_intent is None else figure_intent
+    fig_hits = []
     dense_top = None  # best cosine similarity, used by rag_tutor's "not in notes" check
     if mode == "dense":
         ranked = dense_ranked(query, form, topic_id, kinds, k, query_embedding)
@@ -134,11 +227,22 @@ def search(query, form=None, topic_id=None, kinds=None, k=5, query_embedding=Non
         dense_top = dense[0][1] if dense else None
         keyword = bm25_ranked(query, form, topic_id, kinds, CANDIDATES)
         ranked = rrf([dense, keyword], weights) if keyword else dense
+        if figures and intent:
+            if query_embedding is None:
+                query_embedding = encode_queries([query])[0]
+            fig_hits = figure_ranked(query, form, topic_id, kinds, query_embedding)
+            if fig_hits and figure_weight:
+                by_chunk = list(dict.fromkeys(cid for _, cid, _, _ in fig_hits))
+                lists = [dense, keyword, [(cid, 0) for cid in by_chunk]]
+                ranked = rrf(lists, (*weights, figure_weight)) if keyword else rrf(
+                    [dense, lists[2]], (weights[0], figure_weight))
     else:
         raise ValueError(f"unknown mode {mode!r}")
     ranked = ranked[:k]
     if not ranked:
         return []
+    best_fig = max((cos or 0 for _, _, _, cos in fig_hits), default=0)
+    fig_floor = max(FIGURE_MIN_SCORE, best_fig - FIGURE_MARGIN)
 
     ids = [cid for cid, _ in ranked]
     got = get_collection().get(ids=ids, include=["documents", "metadatas"])
@@ -159,6 +263,8 @@ def search(query, form=None, topic_id=None, kinds=None, k=5, query_embedding=Non
             "dense_top_score": None if dense_top is None else round(dense_top, 4),
             "snippet": " ".join(doc.split())[:SNIPPET],
             "text": doc,
+            "matched_figures": [fid for fid, fcid, _, cos in fig_hits
+                                if fcid == cid and (cos or 0) >= fig_floor],
         })
     return hits
 
@@ -179,6 +285,8 @@ def main():
         print(f"{rank}. {hit['score']:.3f}  [{hit['kind']}] {hit['chunk_id']}")
         print(f"   {hit['heading_path']}")
         print(f"   {hit['snippet']}")
+        if hit["matched_figures"]:
+            print(f"   matched figures: {', '.join(hit['matched_figures'])}")
 
 
 if __name__ == "__main__":
