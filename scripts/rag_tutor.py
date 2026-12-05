@@ -6,7 +6,8 @@ under their heading paths -> grounded tutor prompt -> chat model -> text.
 LLM providers (keys from .env, never printed):
     OpenRouter  OPENROUTER_API_KEY  free models DEFAULT_FREE_MODELS, in order
                                     (or OPENROUTER_MODELS="a,b,c" / OPENROUTER_MODEL)
-    Gemini      GEMINI_API_KEY      model GEMINI_MODEL, else a free "flash" model
+    Gemini      GEMINI_API_KEY      DEFAULT_GEMINI_MODELS in order (or GEMINI_MODELS /
+                                    GEMINI_MODEL)
 OpenRouter models are tried first, Gemini last. A 429 (rate limit) moves to
 the next model at once; only when all are limited does it wait and retry.
 
@@ -179,20 +180,38 @@ def _openrouter():
             for model in openrouter_models(key)]
 
 
+# Gemini free-tier models tried in order (override: GEMINI_MODELS="a,b" in .env;
+# GEMINI_MODEL, if set, goes first). Checked 2026-12-05 with one tiny call each:
+# these answer on the free tier; gemini-omni-1.2-flash (the alphabetical "latest"
+# the old picker chose) returns 429 at once, gemini-2.5-flash is retired (404).
+DEFAULT_GEMINI_MODELS = ["gemini-3.5-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"]
+
+
+def gemini_models(key):
+    wanted = [m.strip() for m in (os.getenv("GEMINI_MODELS") or "").split(",") if m.strip()]
+    wanted = wanted or list(DEFAULT_GEMINI_MODELS)
+    if os.getenv("GEMINI_MODEL"):
+        wanted.insert(0, os.getenv("GEMINI_MODEL"))
+    wanted = list(dict.fromkeys(wanted))
+    try:
+        from llm_classify_content import http_json
+        listed = {m["name"].split("/", 1)[-1] for m in http_json(
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
+            {"x-goog-api-key": key}).get("models", [])}
+        return [m for m in wanted if m in listed] or wanted
+    except Exception:  # noqa: BLE001 - listing is only a filter
+        return wanted
+
+
 def _gemini():
     key = os.getenv("GEMINI_API_KEY")
     if not key:
         return None
     from langchain_google_genai import ChatGoogleGenerativeAI
-    from llm_classify_content import Gemini
-    model = os.getenv("GEMINI_MODEL")
-    if not model:
-        picker = Gemini(key)
-        picker.health_check()
-        model = picker.model
-    llm = ChatGoogleGenerativeAI(model=model, google_api_key=key,
-                                 temperature=TEMPERATURE, max_retries=0)
-    return f"gemini:{model}", llm
+    return [(f"gemini:{model}",
+             ChatGoogleGenerativeAI(model=model, google_api_key=key,
+                                    temperature=TEMPERATURE, max_retries=0))
+            for model in gemini_models(key)]
 
 
 def get_llms():
