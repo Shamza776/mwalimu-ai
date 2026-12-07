@@ -1,13 +1,51 @@
-# Deploying to Streamlit Community Cloud (checklist, not done yet)
+# Deploying to Streamlit Community Cloud
 
-Measured on 2026-12-05 on the development laptop. Nothing has been deployed.
+Measured on 2026-12-05 on the development laptop. The app is deployed from
+the `deploy` branch (master's code + the runtime data); see "Step by step".
+
+## Step by step (share.streamlit.io)
+
+1. Go to https://share.streamlit.io and sign in with GitHub (the account that
+   owns `Shamza776/mwalimu-ai`). If asked, allow Streamlit to access private
+   repositories.
+2. Click **Create app** → **Deploy a public app from GitHub** (or "Yup, I have
+   an app").
+3. Fill in:
+   - Repository: `Shamza776/mwalimu-ai`
+   - Branch: `deploy`
+   - Main file path: `frontend/streamlit_app.py`
+   - App URL: pick a name, e.g. `mwalimu-ai`
+4. Click **Advanced settings**:
+   - Python version: **3.10**
+   - Secrets: paste (with your own keys between the quotes):
+
+     ```toml
+     OPENROUTER_API_KEY = ""
+     GEMINI_API_KEY = ""
+     ```
+5. Click **Deploy**. The first start installs the packages and downloads the
+   BGE-M3 model (2.3 GB), so it takes several minutes. When the page shows
+   "Mwalimu AI · KCSE Chemistry", ask a question to test.
+6. To share it: the app's **Share** button; make it public for a portfolio link.
+
+### Updating the deployed app later
+
+After changing code (or rebuilding the notes/indexes) and committing on master:
+
+```bash
+scripts/update_deploy_branch.sh
+```
+
+It merges master into `deploy`, refreshes the runtime data files, checks that
+no key, booklet or chat file is included, commits and pushes. Streamlit Cloud
+redeploys automatically when `deploy` changes.
 
 ## How the app runs there
 
 Streamlit Cloud runs one process: `frontend/streamlit_app.py` with
 `MWALIMU_API_URL` unset, so the tutor runs in-process (no FastAPI). Retrieval
 (BGE-M3, Chroma, BM25, figure index) runs on the app's CPU; the answer comes
-from the remote LLMs (OpenRouter, then Gemini).
+from the remote LLMs (Gemini first, then OpenRouter), streamed word by word.
 
 ## Memory (limit about 2.7 GB)
 
@@ -50,9 +88,8 @@ Streamlit Cloud clones. About 44 MB in total:
 | `data/processed/chemistry/images/` (239 PNGs) | 12.1 MB |
 
 The raw booklet, eval sets, reports and other processed files are not needed.
-A decision is still open: how these files reach the app (for example a
-private download at startup, or a separate deploy branch or repo). They are
-never pushed from this repo's `master`.
+They reach the app through the `deploy` branch only
+(`scripts/update_deploy_branch.sh`); they are never pushed to `master`.
 
 ## Saved chats and quiz cache
 
@@ -67,8 +104,9 @@ call each).
 
 BGE-M3 (`BAAI/bge-m3`) is not in the repo. On first start the app downloads
 it from Hugging Face: `pytorch_model.bin` 2.27 GB plus tokenizer files, about
-2.3 GB. `HF_HUB_OFFLINE` must not be set on Streamlit Cloud. Cold starts
-(after the app sleeps) download it again.
+2.3 GB. `search_chemistry.py` only switches to offline mode when the model is
+already cached, so do not set `HF_HUB_OFFLINE` in the app's settings. Cold
+starts (after the app sleeps) download it again.
 
 ## Secrets
 
@@ -79,13 +117,14 @@ OPENROUTER_API_KEY = "..."
 GEMINI_API_KEY = "..."
 ```
 
-Top-level secrets are also exported as environment variables, and the tutor
-reads keys with `os.getenv`, so no code change is needed. The `.env` file is
+The app copies top-level secrets into environment variables at start
+(`secrets_to_env()` in `frontend/streamlit_app.py`), where the tutor reads them. The `.env` file is
 only used locally.
 
 ## Python and packages
 
 - Python 3.10 (development uses 3.10.12); choose it under Advanced settings.
+  Streamlit Cloud does not read `runtime.txt`, so there is none.
 - `requirements.txt` pins the CPU build of torch through the PyTorch CPU index
   (`--extra-index-url`), which keeps the install small.
 

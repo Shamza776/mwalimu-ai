@@ -22,6 +22,20 @@ from pathlib import Path
 import streamlit as st
 
 BASE = Path(__file__).resolve().parents[1]
+
+
+def secrets_to_env():
+    """Streamlit Cloud: copy the app's Secrets (OPENROUTER_API_KEY, GEMINI_API_KEY...)
+    into the environment, where the tutor reads them. Locally .env is used."""
+    try:
+        for k, v in st.secrets.items():
+            if isinstance(v, str):
+                os.environ.setdefault(k, v)
+    except Exception:  # noqa: BLE001 - no secrets file: nothing to copy
+        pass
+
+
+secrets_to_env()
 API_URL = (os.getenv("MWALIMU_API_URL") or "").rstrip("/")
 
 st.set_page_config(page_title="Mwalimu AI - Chemistry", page_icon="⚗️", layout="centered")

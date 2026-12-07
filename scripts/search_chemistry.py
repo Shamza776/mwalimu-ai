@@ -26,7 +26,8 @@ hybrid: RRF score), heading_path, kind, form_level,
 has_low_confidence_answer, topic_id, dense_top_score (best dense cosine for
 the query; None in bm25 mode), snippet (and full text under "text").
 The model and the collection are loaded once per process. Runs offline
-(HF_HUB_OFFLINE=1) because BGE-M3 is already in the local cache.
+(HF_HUB_OFFLINE=1) when BGE-M3 is already in the local Hugging Face cache;
+otherwise (a fresh server, e.g. Streamlit Cloud) the model is downloaded once.
 """
 
 import argparse
@@ -35,7 +36,19 @@ import os
 import re
 from pathlib import Path
 
-os.environ.setdefault("HF_HUB_OFFLINE", "1")
+
+
+def _model_cached(repo="BAAI/bge-m3"):
+    try:
+        from huggingface_hub.constants import HF_HUB_CACHE
+    except ImportError:
+        return False
+    snaps = Path(HF_HUB_CACHE) / ("models--" + repo.replace("/", "--")) / "snapshots"
+    return any(snaps.glob("*/pytorch_model.bin")) or any(snaps.glob("*/model.safetensors"))
+
+
+if _model_cached():
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 BASE = Path(__file__).resolve().parents[1]
 CHROMA_DIR = BASE / "storage" / "chroma"
