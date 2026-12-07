@@ -55,7 +55,19 @@ def load_local():
     search_chemistry.get_bm25()
     topics = load_topics()
     titles = topic_titles(topics)
-    return rag_tutor, rag_tutor.get_llms(), topics, titles
+    try:
+        llms = rag_tutor.get_llms()
+    except SystemExit:  # no API key set (Streamlit Cloud: add them under Secrets)
+        llms = []
+    return rag_tutor, llms, topics, titles
+
+
+def check_keys():
+    """In-process mode without any LLM key: say so on the page instead of crashing."""
+    if not API_URL and not load_local()[1]:
+        st.error("No AI model key is set. Add OPENROUTER_API_KEY and/or GEMINI_API_KEY in the "
+                 "app's Secrets (Streamlit Cloud) or in .env (local), then reboot the app.")
+        st.stop()
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -344,6 +356,7 @@ def browser_id():
 
 
 SID = browser_id()
+check_keys()
 
 
 def open_chat(chat_id):
