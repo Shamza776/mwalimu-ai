@@ -16,7 +16,7 @@ the `deploy` branch (master's code + the runtime data); see "Step by step".
    - Main file path: `frontend/streamlit_app.py`
    - App URL: pick a name, e.g. `mwalimu-ai`
 4. Click **Advanced settings**:
-   - Python version: **3.10**
+   - Python version: **3.11** (Streamlit Cloud offers 3.11 and newer; 3.12 also works)
    - Secrets: paste (with your own keys between the quotes):
 
      ```toml
@@ -123,7 +123,12 @@ only used locally.
 
 ## Python and packages
 
-- Python 3.10 (development uses 3.10.12); choose it under Advanced settings.
+- Python 3.11 on Streamlit Cloud (it offers 3.11 and newer); development uses
+  3.10.12. Checked 2026-12-07: every pin in `requirements.txt` resolves with its
+  dependencies to Linux x86_64 wheels for Python 3.11 and 3.12 (pip dry run, 148
+  packages, torch 2.14.1+cpu, no GPU packages); no pin had to change. Choose
+  the version under Advanced settings; if the app was deployed with another
+  version, delete and redeploy it to change the Python version.
   Streamlit Cloud does not read `runtime.txt`, so there is none.
 - `requirements.txt` pins the CPU build of torch through the PyTorch CPU index
   (`--extra-index-url`), which keeps the install small.
