@@ -20,6 +20,8 @@ hf_cache/
 # Vector database
 storage/chroma/
 storage/keyword/
+# Saved chats and quiz cache (scripts/chat_store.py)
+storage/chats.sqlite*
 
 # Other
 .ipynb_checkpoints/

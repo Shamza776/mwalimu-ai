@@ -43,11 +43,12 @@ for _var in ("LANGCHAIN_TRACING_V2", "LANGSMITH_TRACING", "LANGCHAIN_TRACING"):
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
 from langchain_core.documents import Document
 from langchain_core.output_parsers import StrOutputParser
-from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.retrievers import BaseRetriever
 from langchain_core.runnables import RunnableBranch, RunnableLambda, RunnablePassthrough
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from chat_memory import recent_history, standalone_query  # noqa: E402
 from chemistry_notes import get_figure, get_note  # noqa: E402
 from search_chemistry import search  # noqa: E402
 
@@ -149,11 +150,16 @@ will see them. When one helps, refer to it with the same marker, e.g. "see [Figu
 img_000011]". You cannot see the figures: describe only what the note text says. \
 If the student asks for a diagram and a figure "matches the student's request", \
 point to that figure first.
+9. Earlier messages of this conversation come before the student's new message. Use them \
+only to understand follow-ups ("why?", "give an example", "eleza zaidi"); the facts \
+still come only from the NOTES.
 
 NOTES:
 {context}"""
 
-PROMPT = ChatPromptTemplate.from_messages([("system", SYSTEM), ("human", "{question}")])
+PROMPT = ChatPromptTemplate.from_messages([("system", SYSTEM),
+                                           MessagesPlaceholder("history", optional=True),
+                                           ("human", "{question}")])
 
 
 # --- LLM providers -----------------------------------------------------------
@@ -326,13 +332,16 @@ def is_weak(docs, min_score=MIN_DENSE_SCORE):
 
 
 def build_chain(retriever, llms, used, shortcut=True):
-    """LCEL: {question, form} -> docs -> context -> prompt -> llm -> answer (+ docs).
+    """LCEL: {question, search_query, history, form} -> docs -> context -> prompt -> llm
+    -> answer (+ docs). Retrieval uses search_query (the question, or for a
+    follow-up the question joined to the previous one: chat_memory.py).
 
     With shortcut=True, weak retrieval returns NOT_IN_NOTES without an LLM call.
     """
     answer = (
         {"context": itemgetter("docs") | RunnableLambda(format_docs),
          "question": itemgetter("question"),
+         "history": itemgetter("history"),
          "form": itemgetter("form")}
         | PROMPT
         | resilient_llm(llms, used)
@@ -342,28 +351,33 @@ def build_chain(retriever, llms, used, shortcut=True):
         answer = RunnableBranch(
             (lambda x: is_weak(x["docs"]), RunnableLambda(lambda _: NOT_IN_NOTES)),
             answer)
-    return (RunnablePassthrough.assign(docs=itemgetter("question") | retriever)
+    return (RunnablePassthrough.assign(docs=itemgetter("search_query") | retriever)
             .assign(answer=answer))
 
 
 def ask(question, form=None, kinds=None, k=5, llms=None, topic_id=None,
-        shortcut=True, dry_run=False):
+        shortcut=True, dry_run=False, history=None):
     """Returns {"answer", "sources", "model", "docs", "seconds", "refused", "top_score",
     "figures" (ids the answer cites), "matched_figures" (ids matching a request
-    for a diagram; shown first by the UI)}.
+    for a diagram; shown first by the UI), "search_query" (what was searched)}.
 
     llms: from get_llms() (pass it in to reuse across questions).
     dry_run: retrieve only; answer is None and no LLM is called.
+    history: earlier turns [{"role": "user"|"assistant", "content"}], oldest
+    first; the last 4 turns go into the prompt, and a follow-up is searched
+    together with the previous question.
     """
     load_dotenv(BASE / ".env")
     used = {}
     retriever = ChemistryRetriever(form=form, topic_id=topic_id, kinds=kinds, k=k)
+    search_query = standalone_query(question, history)
     t = time.perf_counter()
     if dry_run:
-        out = {"docs": retriever.invoke(question), "answer": None}
+        out = {"docs": retriever.invoke(search_query), "answer": None}
     else:
         chain = build_chain(retriever, get_llms() if llms is None else llms, used, shortcut)
-        out = chain.invoke({"question": question, "form": form or "1-4"})
+        out = chain.invoke({"question": question, "search_query": search_query,
+                            "history": recent_history(history), "form": form or "1-4"})
     sources = list(dict.fromkeys(d.metadata["heading_path"] for d in out["docs"]))
     refused = shortcut and is_weak(out["docs"])
     return {"answer": out["answer"], "sources": sources,
@@ -371,7 +385,8 @@ def ask(question, form=None, kinds=None, k=5, llms=None, topic_id=None,
             "docs": out["docs"], "seconds": time.perf_counter() - t,
             "refused": refused, "top_score": top_score(out["docs"]),
             "figures": figures_in(out["answer"]),
-            "matched_figures": [] if refused else matched_figures(out["docs"])}
+            "matched_figures": [] if refused else matched_figures(out["docs"]),
+            "search_query": search_query}
 
 
 FIGURE_RE = re.compile(r"img_\d{6}")
