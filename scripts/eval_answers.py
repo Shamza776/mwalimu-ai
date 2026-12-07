@@ -42,6 +42,7 @@ REFUSAL_MARKERS = [
     "won't guess", "will not guess", "only help you with",
     "sijapata", "haipo kwenye", "sitabahatisha", "si kwenye notes",
     "haiko kwa notes", "haiko kwenye notes",
+    "not contained in", "not in your", "haimo kwenye", "haimo katika", "haimo ndani", "haipo katika",
 ]
 
 
@@ -110,6 +111,8 @@ def run_items(items, run_file, sleep):
                 "gold_retrieved": bool(set(item["source_chunk_ids"])
                                        & {d.metadata["chunk_id"] for d in res["docs"]}),
                 "latency_s": round(time.perf_counter() - t, 2),
+                "ttft_s": res.get("ttft"),
+                "attempts": [f"{a['model']}:{a['outcome']}" for a in res.get("attempts") or []],
             })
             row.update(score(item, {"answer": res["answer"], "refused": res["refused"]}))
         except Exception as e:  # noqa: BLE001 - keep going; the item is retried on resume

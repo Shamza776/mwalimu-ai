@@ -4,6 +4,11 @@
     GET  /topics   -> forms 1-4 with their topics (topic_id + title)
     GET  /notes/{chunk_id} -> the full source note, breadcrumb, prev/next ids, image ids
     GET  /images/{image_id}.png -> a figure (diagram / set-up / graph) from the booklet
+    POST /ask/stream -> same request as /ask; streams NDJSON lines:
+                      {"type":"meta", sources, matched_figures, refused, top_score, search_query}
+                      {"type":"token", "text"} ... then
+                      {"type":"done", answer, model, figures, latency_ms, ttft_ms}
+                      or {"type":"error", "detail"}
     GET  /guide?form=&topic_id= -> topic panel: breadcrumb, subtopics, starter questions
     POST /ask      -> {question, form?, topic_id?, show_context?, history?}
                       returns {answer, sources[], model, latency_ms, refused, context?,
@@ -18,6 +23,7 @@ loaded once at startup and reused. Run from the project root:
     .venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8000
 """
 
+import json
 import re
 import sys
 import time
@@ -26,7 +32,7 @@ from pathlib import Path
 from typing import List, Literal, Optional
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -194,6 +200,42 @@ def ask(req: AskRequest):
                        matched_figures=[matched_figure(i) for i in res.get("matched_figures", [])],
                        search_query=res.get("search_query"),
                        context=rag_tutor.format_docs(res["docs"]) if req.show_context else None)
+
+
+@app.post("/ask/stream")
+def ask_stream(req: AskRequest):
+    t = time.perf_counter()
+    res = rag_tutor.ask_stream(req.question.strip(), form=req.form, topic_id=req.topic_id,
+                               llms=STATE["llms"], history=[x.model_dump() for x in req.history])
+    sources = [Source(chunk_id=d.metadata["chunk_id"], form=d.metadata["form"],
+                      topic=STATE["topic_titles"].get(d.metadata.get("topic_id")),
+                      heading=d.metadata["heading_path"], score=d.metadata["score"],
+                      low_confidence_answer=d.metadata["has_low_confidence_answer"],
+                      image_ids=d.metadata.get("image_ids") or []).model_dump()
+               for d in res["docs"]]
+
+    def lines():
+        yield json.dumps({"type": "meta", "sources": sources, "refused": res["refused"],
+                          "top_score": res["top_score"], "search_query": res["search_query"],
+                          "matched_figures": [matched_figure(i).model_dump()
+                                              for i in res["matched_figures"]]}) + "\n"
+        parts = []
+        try:
+            for text in res["stream"]:
+                parts.append(text)
+                yield json.dumps({"type": "token", "text": text}, ensure_ascii=False) + "\n"
+        except RuntimeError as e:  # all LLM providers failed
+            yield json.dumps({"type": "error", "detail": str(e)}) + "\n"
+            return
+        answer = "".join(parts)
+        used = res["used"]
+        yield json.dumps({"type": "done", "answer": answer, "model": used.get("model"),
+                          "figures": rag_tutor.figures_in(answer),
+                          "latency_ms": int((time.perf_counter() - t) * 1000),
+                          "ttft_ms": int(used["ttft"] * 1000) if used.get("ttft") else None,
+                          "attempts": used.get("attempts") or []}, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson")
 
 
 @app.get("/guide")

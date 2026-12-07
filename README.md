@@ -50,7 +50,16 @@ Evaluation:
 Notes: the first question takes about a minute while BGE-M3 loads (about
 2 GB of RAM once it is running). `data/` and `storage/` are not in git, so
 a deployment needs the chunks file and the indexes copied over or rebuilt.
-Free LLM tiers are rate-limited; the tutor waits and retries on HTTP 429.
+Answers are streamed word by word. Models are tried Gemini first
+(gemini-3.5-flash, gemini-flash-latest, gemini-3.5-flash-lite, with "low"
+thinking), then the free OpenRouter models (particle-1, gemma, nemotron,
+openrouter/free). A model that has not started answering within 8 s, or
+returns 429 / quota, is skipped at once and cools down (60 s, 5 min for a
+slow model, 3 h for a used-up daily quota), so the next questions skip it
+too. Settings: `MWALIMU_PROVIDER_ORDER` (gemini,openrouter),
+`MWALIMU_FIRST_TOKEN_TIMEOUT` (8), `MWALIMU_COOLDOWN_S`, `MWALIMU_SLOW_COOLDOWN_S`,
+`MWALIMU_DAILY_COOLDOWN_S`, `MWALIMU_GEMINI_REASONING` (low). The API has
+`POST /ask/stream` (NDJSON: meta, tokens, done) next to `POST /ask`.
 Questions that the notes clearly do not cover get a fixed English +
 Kiswahili reply without an LLM call (threshold `MWALIMU_MIN_SCORE`, default 0.42).
 

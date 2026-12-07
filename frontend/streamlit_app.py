@@ -89,6 +89,63 @@ def ask(question, form, topic_id, history=None):
     }
 
 
+def stream_ask(question, form, topic_id, history=None):
+    """Streamed answer: (generator of text, info). After the generator ends,
+    info holds the same fields as ask() (answer, sources, model, figures...)."""
+    history = [{"role": m["role"], "content": m["content"]} for m in history or []
+               if m.get("role") in ("user", "assistant") and m.get("content")]
+    info = {}
+    t = __import__("time").perf_counter()
+
+    def api_gen():
+        import json
+        import requests
+        with requests.post(f"{API_URL}/ask/stream", timeout=300, stream=True,
+                           json={"question": question, "form": form, "topic_id": topic_id,
+                                 "history": history[-8:]}) as r:
+            if r.status_code == 503:
+                raise RuntimeError("service busy")
+            r.raise_for_status()
+            for line in r.iter_lines(decode_unicode=True):
+                if not line:
+                    continue
+                ev = json.loads(line)
+                if ev["type"] == "token":
+                    yield ev["text"]
+                elif ev["type"] == "meta":
+                    info.update({k: v for k, v in ev.items() if k != "type"})
+                elif ev["type"] == "done":
+                    info.update({k: v for k, v in ev.items() if k != "type"})
+                elif ev["type"] == "error":
+                    raise RuntimeError(ev.get("detail") or "all LLM providers failed")
+
+    if API_URL:
+        return api_gen(), info
+
+    rag_tutor, llms, _, titles = load_local()
+    res = rag_tutor.ask_stream(question, form=form, topic_id=topic_id, llms=llms, history=history)
+    info.update({
+        "refused": res["refused"], "search_query": res["search_query"],
+        "matched_figures": [local_figure(i) for i in res["matched_figures"]],
+        "sources": [{"chunk_id": d.metadata["chunk_id"], "form": d.metadata["form"],
+                     "topic": titles.get(d.metadata.get("topic_id")),
+                     "heading": d.metadata["heading_path"], "score": d.metadata["score"],
+                     "low_confidence_answer": d.metadata["has_low_confidence_answer"],
+                     "image_ids": d.metadata.get("image_ids") or []} for d in res["docs"]]})
+
+    def local_gen():
+        parts = []
+        for text in res["stream"]:
+            parts.append(text)
+            yield text
+        answer = "".join(parts)
+        info.update(answer=answer, model=res["used"].get("model"),
+                    figures=rag_tutor.figures_in(answer),
+                    latency_ms=int((__import__("time").perf_counter() - t) * 1000))
+
+    return local_gen(), info
+
+
 def get_guide(form, topic_id):
     """Topic panel data (topic_guide.py) or None."""
     if API_URL:
@@ -592,11 +649,16 @@ if question:
                         "again. / Chagua mada upande wa kushoto, kisha ujaribu tena."
                         if "pick a topic" in text else friendly_error(e))}
         else:
-            with st.spinner("Mwalimu is thinking... / Mwalimu anafikiria..."):
-                try:
-                    res = ask(question, form, topic_id, history)
-                    msg = {"role": "assistant", "content": res["answer"], **res}
-                except Exception as e:  # noqa: BLE001
-                    msg = {"role": "assistant", "content": friendly_error(e)}
+            try:
+                with st.spinner("Mwalimu is thinking... / Mwalimu anafikiria..."):
+                    gen, info = stream_ask(question, form, topic_id, history)
+                    first = next(gen, "")  # the spinner shows until the first words arrive
+                text = st.write_stream(__import__("itertools").chain([first], gen))
+                if isinstance(text, list):
+                    text = "".join(str(x) for x in text)
+                info.pop("attempts", None)
+                msg = {"role": "assistant", **info, "content": info.get("answer") or text}
+            except Exception as e:  # noqa: BLE001
+                msg = {"role": "assistant", "content": friendly_error(e)}
         save(msg)
         st.rerun()

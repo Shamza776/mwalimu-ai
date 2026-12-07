@@ -8,8 +8,13 @@ LLM providers (keys from .env, never printed):
                                     (or OPENROUTER_MODELS="a,b,c" / OPENROUTER_MODEL)
     Gemini      GEMINI_API_KEY      DEFAULT_GEMINI_MODELS in order (or GEMINI_MODELS /
                                     GEMINI_MODEL)
-OpenRouter models are tried first, Gemini last. A 429 (rate limit) moves to
-the next model at once; only when all are limited does it wait and retry.
+Gemini models are tried first, then the OpenRouter free models (order:
+env MWALIMU_PROVIDER_ORDER="gemini,openrouter"). Answers are streamed. A
+model that gives no first token within MWALIMU_FIRST_TOKEN_TIMEOUT seconds
+(8), or answers 429 / quota, is skipped at once and "cools down" (60 s; a
+daily quota a few hours), so later questions do not wait on it again. Only
+when every model is cooling down does it wait. Once tokens have started, that
+model finishes the answer.
 
 "Not in notes" shortcut: if the best dense (BGE-M3 cosine) match is below
 MIN_DENSE_SCORE, a fixed English + Kiswahili reply is returned and the LLM
@@ -26,8 +31,10 @@ Needs: langchain-core, langchain-openai and/or langchain-google-genai.
 
 import argparse
 import os
+import queue
 import re
 import sys
+import threading
 import time
 from operator import itemgetter
 from pathlib import Path
@@ -55,8 +62,16 @@ from search_chemistry import search  # noqa: E402
 BASE = Path(__file__).resolve().parents[1]
 OPENROUTER_API = "https://openrouter.ai/api/v1"
 TEMPERATURE = 0.2
-MAX_TRIES = 5          # attempts per provider on HTTP 429
+MAX_TRIES = 5          # rounds over the models when all are rate limited
 BACKOFF_START = 10     # seconds; doubles each retry
+# Fast fallback (seconds; env overrides)
+FIRST_TOKEN_TIMEOUT = float(os.getenv("MWALIMU_FIRST_TOKEN_TIMEOUT") or 8)
+COOLDOWN_S = float(os.getenv("MWALIMU_COOLDOWN_S") or 60)            # after a 429
+DAILY_COOLDOWN_S = float(os.getenv("MWALIMU_DAILY_COOLDOWN_S") or 3 * 3600)  # daily quota used up
+SLOW_COOLDOWN_S = float(os.getenv("MWALIMU_SLOW_COOLDOWN_S") or 300)  # no first token in time
+ERROR_COOLDOWN_S = 600   # other errors (model removed, bad request...)
+STREAM_IDLE_TIMEOUT = 90  # once streaming, max seconds between tokens
+MAX_WAIT_S = 90           # longest wait when every model is cooling down
 MIN_DENSE_SCORE = float(os.getenv("MWALIMU_MIN_SCORE") or 0.42)
 
 NOT_IN_NOTES = (
@@ -237,17 +252,23 @@ def _gemini():
     if not key:
         return None
     from langchain_google_genai import ChatGoogleGenerativeAI
+    # "low" thinking: first words in ~2.5 s instead of ~5 s (2026-12-07 test);
+    # MWALIMU_GEMINI_REASONING=default keeps the model's own setting.
+    level = os.getenv("MWALIMU_GEMINI_REASONING") or "low"
+    effort = {} if level == "default" else {"reasoning_effort": level}
     return [(f"gemini:{model}",
-             ChatGoogleGenerativeAI(model=model, google_api_key=key,
-                                    temperature=TEMPERATURE, max_retries=0))
+             ChatGoogleGenerativeAI(model=model, google_api_key=key, timeout=120,
+                                    temperature=TEMPERATURE, max_retries=0, **effort))
             for model in gemini_models(key)]
 
 
 def get_llms():
     """[(name, chat_model)] in fallback order.
 
-    Default: particle-1 -> gemma -> Gemini models -> nemotron -> openrouter/free
-    (OpenRouter models listed in OPENROUTER_AFTER_GEMINI go after Gemini).
+    Default (MWALIMU_PROVIDER_ORDER="gemini,openrouter"): Gemini models, then
+    particle-1 -> gemma -> nemotron -> openrouter/free. With
+    "openrouter,gemini" the old order is used (OpenRouter models listed in
+    OPENROUTER_AFTER_GEMINI go after Gemini).
     """
     load_dotenv(BASE / ".env")
     llms = []
@@ -262,12 +283,17 @@ def get_llms():
             continue
         if got:
             llms.extend(got if isinstance(got, list) else [got])
-    late_ids = [m.strip() for m in (os.getenv("OPENROUTER_AFTER_GEMINI") or "").split(",")
-                if m.strip()] or OPENROUTER_AFTER_GEMINI
-    late = {f"openrouter:{m}" for m in late_ids}
-    llms = ([x for x in llms if x[0].startswith("openrouter:") and x[0] not in late]
-            + [x for x in llms if x[0].startswith("gemini:")]
-            + [x for x in llms if x[0] in late])
+    gemini = [x for x in llms if x[0].startswith("gemini:")]
+    openrouter = [x for x in llms if x[0].startswith("openrouter:")]
+    order = [p.strip() for p in (os.getenv("MWALIMU_PROVIDER_ORDER") or "gemini,openrouter").split(",")]
+    if order and order[0] == "openrouter":
+        late_ids = [m.strip() for m in (os.getenv("OPENROUTER_AFTER_GEMINI") or "").split(",")
+                    if m.strip()] or OPENROUTER_AFTER_GEMINI
+        late = {f"openrouter:{m}" for m in late_ids}
+        llms = ([x for x in openrouter if x[0] not in late] + gemini
+                + [x for x in openrouter if x[0] in late])
+    else:
+        llms = gemini + openrouter
     if not llms:
         raise SystemExit("No LLM available: set OPENROUTER_API_KEY or GEMINI_API_KEY in .env "
                          "and install langchain-openai / langchain-google-genai")
@@ -280,39 +306,155 @@ def is_rate_limit(e):
     return code == 429 or "429" in text or "RESOURCE_EXHAUSTED" in text or "rate limit" in text.lower()
 
 
-def resilient_llm(llms, used):
-    """Try the models in order; a 429 moves on to the next model at once.
+# Models that just failed are skipped until their cool-down ends. Shared by all
+# questions in this process (the API server, or the Streamlit app).
+_cooling = {}
+_cooling_lock = threading.Lock()
 
-    When every remaining model is rate limited, wait (10, 20, 40 s...) and go
-    round again, up to MAX_TRIES rounds. A model that fails for another reason
-    is dropped for this question. Only one model answers each question.
+
+def is_daily_quota(e):
+    text = str(e)
+    return bool(re.search(r"per ?day|PerDay|daily|free-models-per-day", text, re.I))
+
+
+def retry_after(e):
+    """Seconds the provider asks us to wait (Gemini retryDelay), or None."""
+    m = re.search(r"retry(?:_?delay|Delay| in)['\"]?\s*[:=]?\s*['\"]?(\d+(?:\.\d+)?)\s*s", str(e))
+    return float(m.group(1)) if m else None
+
+
+def cool_down(name, seconds, reason):
+    with _cooling_lock:
+        _cooling[name] = (time.time() + seconds, reason)
+
+
+def cooling(name):
+    """(seconds left, reason) if the model is cooling down, else None."""
+    with _cooling_lock:
+        until, reason = _cooling.get(name, (0, None))
+    left = until - time.time()
+    return (left, reason) if left > 0 else None
+
+
+def chunk_text(chunk):
+    """Text of a streamed chunk; Gemini may send a list of parts (thinking parts skipped)."""
+    content = getattr(chunk, "content", chunk)
+    if isinstance(content, list):
+        return "".join(p.get("text", "") if isinstance(p, dict) and p.get("type", "text") == "text"
+                       else (p if isinstance(p, str) else "") for p in content)
+    return content or ""
+
+
+def stream_llm(llms, prompt_value, used):
+    """Stream the answer from the first model that starts in time; yields text.
+
+    Per model: wait at most FIRST_TOKEN_TIMEOUT s for the first token. A 429 /
+    quota error or a timeout moves to the next model at once and puts the
+    model in a cool-down, so the next questions skip it. Once tokens have
+    started, that model finishes the answer. used gets "model", "ttft" (s to
+    the first token of the whole answer) and "attempts" [{model, outcome, s}].
     """
-
-    def call(prompt_value):
-        errors, live = [], list(llms)
-        for attempt in range(MAX_TRIES):
-            limited = []
-            for name, llm in live:
-                try:
-                    reply = llm.invoke(prompt_value)
-                    used["model"] = name
-                    return reply
-                except Exception as e:  # noqa: BLE001 - provider SDKs raise many types
-                    if is_rate_limit(e):
-                        print(f"({name}: rate limited, trying the next model)", file=sys.stderr)
-                        limited.append((name, llm))
-                    else:
-                        errors.append(f"{name}: {type(e).__name__}")
-            live = limited
-            if not live or attempt == MAX_TRIES - 1:
+    attempts = used.setdefault("attempts", [])
+    start = time.perf_counter()
+    errors = []
+    for _ in range(MAX_TRIES):
+        live = [(n, m) for n, m in llms if not cooling(n)]
+        if not live:
+            wait = min(cooling(n)[0] for n, _ in llms if cooling(n)) if any(
+                cooling(n) for n, _ in llms) else 0
+            if wait > MAX_WAIT_S:
                 break
-            delay = BACKOFF_START * 2 ** attempt
-            print(f"(all models rate limited; waiting {delay}s)", file=sys.stderr)
-            time.sleep(delay)
-        errors += [f"{name}: rate limited" for name, _ in live]
-        raise RuntimeError("all LLM providers failed: " + "; ".join(errors))
+            print(f"(all models cooling down; waiting {wait:.0f}s)", file=sys.stderr)
+            attempts.append({"model": "(all)", "outcome": f"wait {wait:.0f}s", "s": round(wait, 1)})
+            time.sleep(max(wait, 1))
+            continue
+        for name, llm in live:
+            if cooling(name):
+                continue
+            t0 = time.perf_counter()
+            q, stop = queue.Queue(), threading.Event()
 
-    return RunnableLambda(call)
+            def worker(llm=llm, q=q, stop=stop):
+                try:
+                    for chunk in llm.stream(prompt_value):
+                        if stop.is_set():
+                            return
+                        q.put(("tok", chunk_text(chunk)))
+                    q.put(("end", None))
+                except Exception as e:  # noqa: BLE001 - provider SDKs raise many types
+                    q.put(("err", e))
+
+            threading.Thread(target=worker, daemon=True).start()
+            kind, val = "timeout", None
+            while True:
+                left = FIRST_TOKEN_TIMEOUT - (time.perf_counter() - t0)
+                if left <= 0:
+                    break
+                try:
+                    kind, val = q.get(timeout=left)
+                except queue.Empty:
+                    kind = "timeout"
+                    break
+                if kind != "tok" or val:
+                    break
+            spent = round(time.perf_counter() - t0, 1)
+            if kind == "timeout":
+                stop.set()
+                cool_down(name, SLOW_COOLDOWN_S, "slow")
+                attempts.append({"model": name, "outcome": "no first token", "s": spent})
+                print(f"({name}: no first token in {FIRST_TOKEN_TIMEOUT:.0f}s, trying the next model)",
+                      file=sys.stderr)
+                continue
+            if kind == "err":
+                if is_rate_limit(val):
+                    daily = is_daily_quota(val)
+                    secs = DAILY_COOLDOWN_S if daily else (retry_after(val) or COOLDOWN_S)
+                    cool_down(name, secs, "daily quota" if daily else "rate limit")
+                    outcome = "daily quota" if daily else "429"
+                    quota = ", ".join(re.findall(r"quota(?:Id|Value|Metric)\W+([\w./:-]+)", str(val)))
+                    print(f"({name}: {outcome}{' [' + quota + ']' if quota else ''}, cooling "
+                          f"{secs:.0f}s, trying the next model)", file=sys.stderr)
+                else:
+                    cool_down(name, ERROR_COOLDOWN_S, type(val).__name__)
+                    outcome = type(val).__name__
+                    print(f"({name}: {outcome}: {str(val)[:200]}, trying the next model)",
+                          file=sys.stderr)
+                    errors.append(f"{name}: {outcome}")
+                attempts.append({"model": name, "outcome": outcome, "s": spent, "detail": str(val)[:300]})
+                continue
+            if kind == "end":  # finished without any text
+                attempts.append({"model": name, "outcome": "empty answer", "s": spent})
+                errors.append(f"{name}: empty answer")
+                continue
+            used["model"] = name
+            used["ttft"] = round(time.perf_counter() - start, 2)
+            yield val
+            while True:
+                try:
+                    kind, val = q.get(timeout=STREAM_IDLE_TIMEOUT)
+                except queue.Empty:
+                    kind, val = "err", TimeoutError("stream stalled")
+                if kind == "tok":
+                    if val:
+                        yield val
+                    continue
+                if kind == "err":  # tokens already shown: finish with what we have
+                    yield "\n\n(…the answer was cut off; please ask again.)"
+                    errors.append(f"{name}: stopped mid-answer ({type(val).__name__})")
+                break
+            attempts.append({"model": name, "outcome": "ok", "s": round(time.perf_counter() - t0, 1),
+                             "ttft": round(spent, 1)})
+            used["total"] = round(time.perf_counter() - start, 2)
+            return
+    cooling_now = [f"{n}: {cooling(n)[1]}" for n, _ in llms if cooling(n)]
+    raise RuntimeError("all LLM providers failed: " + "; ".join(errors + cooling_now))
+
+
+def resilient_llm(llms, used):
+    """Runnable: prompt -> AIMessage, via stream_llm (same fast fallback, not streamed)."""
+    from langchain_core.messages import AIMessage
+    return RunnableLambda(lambda prompt_value: AIMessage(
+        content="".join(stream_llm(llms, prompt_value, used))))
 
 
 # --- Chain -------------------------------------------------------------------
@@ -386,7 +528,37 @@ def ask(question, form=None, kinds=None, k=5, llms=None, topic_id=None,
             "refused": refused, "top_score": top_score(out["docs"]),
             "figures": figures_in(out["answer"]),
             "matched_figures": [] if refused else matched_figures(out["docs"]),
-            "search_query": search_query}
+            "search_query": search_query,
+            "ttft": used.get("ttft"), "attempts": used.get("attempts") or []}
+
+
+def ask_stream(question, form=None, kinds=None, k=5, llms=None, topic_id=None,
+               shortcut=True, history=None):
+    """Like ask(), but the answer is streamed: returns at once (after retrieval)
+    with {"stream" (yields text), "docs", "refused", "top_score",
+    "matched_figures", "search_query", "retrieval_s", "used"}. After the stream
+    ends, used has "model", "ttft" and "attempts". Same retriever, prompt,
+    "not in notes" shortcut and model order as ask().
+    """
+    load_dotenv(BASE / ".env")
+    used = {}
+    llms = get_llms() if llms is None else llms
+    retriever = ChemistryRetriever(form=form, topic_id=topic_id, kinds=kinds, k=k)
+    search_query = standalone_query(question, history)
+    t = time.perf_counter()
+    docs = retriever.invoke(search_query)
+    retrieval_s = time.perf_counter() - t
+    refused = shortcut and is_weak(docs)
+    if refused:
+        used["model"] = "none (not in notes)"
+        stream = iter([NOT_IN_NOTES])
+    else:
+        prompt_value = PROMPT.invoke({"context": format_docs(docs), "question": question,
+                                      "history": recent_history(history), "form": form or "1-4"})
+        stream = stream_llm(llms, prompt_value, used)
+    return {"stream": stream, "docs": docs, "refused": refused, "top_score": top_score(docs),
+            "matched_figures": [] if refused else matched_figures(docs),
+            "search_query": search_query, "retrieval_s": round(retrieval_s, 3), "used": used}
 
 
 FIGURE_RE = re.compile(r"img_\d{6}")
