@@ -4,8 +4,13 @@
     GET  /topics   -> forms 1-4 with their topics (topic_id + title)
     GET  /notes/{chunk_id} -> the full source note, breadcrumb, prev/next ids, image ids
     GET  /images/{image_id}.png -> a figure (diagram / set-up / graph) from the booklet
-    POST /ask      -> {question, form?, topic_id?, show_context?}
-                      returns {answer, sources[], model, latency_ms, refused, context?}
+    GET  /guide?form=&topic_id= -> topic panel: breadcrumb, subtopics, starter questions
+    POST /ask      -> {question, form?, topic_id?, show_context?, history?}
+                      returns {answer, sources[], model, latency_ms, refused, context?,
+                      search_query}; history (optional) = earlier turns
+                      [{role: user|assistant, content}], oldest first
+    POST /quiz     -> {topic_id? | query?, form?, lang, new} -> 5 multiple-choice
+                      questions with the answer key (marking is done by the client)
 
 The BGE-M3 encoder, Chroma collection, BM25 index and LLM clients are
 loaded once at startup and reused. Run from the project root:
@@ -18,7 +23,7 @@ import sys
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
@@ -32,6 +37,8 @@ import rag_tutor  # noqa: E402
 import search_chemistry  # noqa: E402
 from chemistry_notes import get_figure, get_note  # noqa: E402
 from chemistry_topics import load_topics, topic_titles  # noqa: E402
+import quiz as quiz_mod  # noqa: E402
+from topic_guide import guide as topic_guide  # noqa: E402
 
 STATE = {}
 
@@ -62,11 +69,17 @@ app.add_middleware(
 )
 
 
+class Turn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., max_length=20000)
+
+
 class AskRequest(BaseModel):
     question: str = Field(..., min_length=2, max_length=1000)
     form: Optional[int] = Field(None, ge=1, le=4)
     topic_id: Optional[str] = None
     show_context: bool = False
+    history: List[Turn] = Field(default_factory=list, max_length=40)
 
 
 class Source(BaseModel):
@@ -98,6 +111,7 @@ class AskResponse(BaseModel):
     figures: List[str] = []  # figure ids the answer refers to
     # figures matching a request for a diagram ("show me the set-up..."), best first
     matched_figures: List[MatchedFigure] = []
+    search_query: Optional[str] = None  # what was searched (a follow-up joined to the last question)
 
 
 @app.get("/health")
@@ -164,7 +178,7 @@ def ask(req: AskRequest):
     t = time.perf_counter()
     try:
         res = rag_tutor.ask(req.question.strip(), form=req.form, topic_id=req.topic_id,
-                            llms=STATE["llms"])
+                            llms=STATE["llms"], history=[t.model_dump() for t in req.history])
     except RuntimeError as e:  # all LLM providers failed (e.g. rate limits)
         raise HTTPException(status_code=503, detail=str(e)) from None
     sources = [Source(chunk_id=d.metadata["chunk_id"], form=d.metadata["form"],
@@ -178,4 +192,32 @@ def ask(req: AskRequest):
                        refused=res["refused"], top_score=res["top_score"],
                        figures=res["figures"],
                        matched_figures=[matched_figure(i) for i in res.get("matched_figures", [])],
+                       search_query=res.get("search_query"),
                        context=rag_tutor.format_docs(res["docs"]) if req.show_context else None)
+
+
+@app.get("/guide")
+def guide(form: Optional[int] = None, topic_id: Optional[str] = None):
+    found = topic_guide(form=form, topic_id=topic_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="give a known form or topic_id")
+    return found
+
+
+class QuizRequest(BaseModel):
+    topic_id: Optional[str] = None
+    query: Optional[str] = Field(None, max_length=500)  # e.g. "quiz me on acids"
+    form: Optional[int] = Field(None, ge=1, le=4)
+    lang: Literal["en", "sw"] = "en"
+    new: bool = False
+
+
+@app.post("/quiz")
+def quiz(req: QuizRequest):
+    topic_id = req.topic_id or quiz_mod.resolve_topic(req.query, req.form)
+    if not topic_id or topic_id not in STATE["topic_titles"]:
+        raise HTTPException(status_code=422, detail="pick a topic for the quiz")
+    try:
+        return quiz_mod.make_quiz(topic_id, req.lang, STATE["llms"], new=req.new)
+    except RuntimeError as e:  # LLM providers failed or no valid questions
+        raise HTTPException(status_code=503, detail=str(e)) from None

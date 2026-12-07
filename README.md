@@ -80,3 +80,22 @@ duplicate or not a figure are hidden: they are never shown, and only their
 booklet caption is searched.
 
 Hosting notes: see [DEPLOY_STREAMLIT.md](DEPLOY_STREAMLIT.md).
+
+## Topic panel, chat memory, saved chats, quiz
+
+- Picking a Form or topic shows a panel with the topic's subtopics and starter
+  questions (booklet revision questions + English/Kiswahili templates, no LLM:
+  `scripts/topic_guide.py`, `GET /guide`), plus "Explain this topic" and
+  "Quiz me".
+- Follow-ups ("why?", "give an example", "eleza zaidi") work: the last 4
+  turns go into the prompt, and a follow-up is searched together with the
+  previous question (rule-based, `scripts/chat_memory.py`), so the
+  "not in notes" check uses the combined question. `POST /ask` takes an
+  optional `history`.
+- Chats are saved without accounts in `storage/chats.sqlite`
+  (`scripts/chat_store.py`), under an anonymous browser id kept in the URL
+  (`?sid=`) and a cookie. The sidebar has New chat, past chats and delete.
+- "Quiz me" / typing "quiz" or "nipime": 5 multiple-choice questions from the
+  topic's notes, written by the free LLM chain as JSON and validated
+  (`scripts/quiz.py`, `POST /quiz`), cached per topic and language. Marking
+  is done against the answer key, with no LLM.

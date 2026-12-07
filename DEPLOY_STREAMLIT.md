@@ -54,6 +54,15 @@ A decision is still open: how these files reach the app (for example a
 private download at startup, or a separate deploy branch or repo). They are
 never pushed from this repo's `master`.
 
+## Saved chats and quiz cache
+
+Chats (New chat, past chats) and generated quizzes are stored in SQLite at
+`storage/chats.sqlite`, keyed by an anonymous browser id (no sign-in). The
+Streamlit Cloud disk is ephemeral: the file is lost whenever the app restarts
+or redeploys (and after it sleeps), so saved chats and cached quizzes can
+reset there. Quizzes are then generated again on first use (one free LLM
+call each).
+
 ## Model download
 
 BGE-M3 (`BAAI/bge-m3`) is not in the repo. On first start the app downloads
